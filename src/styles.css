@@ -556,6 +556,44 @@ textarea {
   color: #fbbf24;
 }
 
+/* with drop sets: one small calculator per weight, side by side */
+.platestrip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.platecalc.compact {
+  flex: 1 0 104px;
+  padding: 8px;
+}
+.platecalc.compact .platecalc-title {
+  font-size: 11.5px;
+  color: var(--dim);
+  margin-bottom: 4px;
+  white-space: nowrap;
+}
+.platecalc.compact .platecalc-title strong {
+  color: var(--text);
+}
+.platecalc.compact .platecalc-visual {
+  min-height: 44px;
+  gap: 2px;
+}
+.platecalc.compact .barstub {
+  width: 14px;
+  height: 7px;
+}
+.platecalc.compact .plate {
+  width: 17px;
+  font-size: 8.5px;
+  border-radius: 4px;
+}
+.platecalc.compact .platecalc-text {
+  font-size: 11.5px;
+  margin-top: 4px;
+}
+
 /* rep circles */
 .circles {
   display: flex;

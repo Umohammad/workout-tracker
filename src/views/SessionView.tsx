@@ -375,8 +375,26 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
               </button>
             </div>
 
-            {loadStyle && (
+            {loadStyle && !isDrop && drops.length === 0 && (
               <PlateCalc total={weight} bar={isBarType ? barW : 0} load={loadStyle} plates={s.plates} unit={s.unit} />
+            )}
+            {/* With drops, every weight's plates sit side by side in one strip
+                under the main weight, so the whole strip-down reads at a glance. */}
+            {loadStyle && !isDrop && drops.length > 0 && (
+              <div className="platestrip">
+                {[entry.weight, ...drops.map(d => d.weight)].map((w, k) => (
+                  <PlateCalc
+                    key={k}
+                    compact
+                    title={k === 0 ? 'Main' : `Drop ${k}`}
+                    total={w}
+                    bar={isBarType ? barW : 0}
+                    load={loadStyle}
+                    plates={s.plates}
+                    unit={s.unit}
+                  />
+                ))}
+              </div>
             )}
 
             <div className="circles">
@@ -504,16 +522,46 @@ function PlateCalc({
   load,
   plates,
   unit,
+  compact = false,
+  title,
 }: {
   total: number
   bar: number
   load: LoadStyle
   plates: PlateInv[]
   unit: string
+  compact?: boolean
+  title?: string
 }) {
   const res = calcPlates(total, bar, plates, load === 'bar' ? 2 : 1)
   const text = LOAD_TEXT[load]
   const darkText = (w: number) => (w >= 10 && w < 25) || (w >= 35 && w < 45)
+  const scale = compact ? 0.65 : 1
+  if (compact) {
+    return (
+      <div className="platecalc compact">
+        <div className="platecalc-title">
+          {title} <strong>{total}</strong> {unit}
+        </div>
+        <div className="platecalc-visual">
+          <div className="barstub" />
+          {res.side.map((w, i) => (
+            <div
+              key={i}
+              className="plate"
+              style={{ background: plateColor(w), height: plateHeight(w) * scale, color: darkText(w) ? '#10131a' : '#fff' }}
+            >
+              {w}
+            </div>
+          ))}
+        </div>
+        <div className="platecalc-text">
+          {res.side.length > 0 ? res.side.join(' + ') : text.empty(bar, unit)}
+          {!res.exact && <span className="warn"> · ≈{res.achieved}</span>}
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="platecalc">
       <div className="platecalc-visual">
