@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest'
+import { buildReport, entryStats as apiEntryStats } from '../api/_lib/report.js'
+import { renderMarkdown } from '../api/_lib/markdown.js'
+import { isAppData } from '../api/_lib/validate.js'
+import { defaultDropWeight, entryStats, pickerGroups, setsSummary } from '../src/sessions'
+import { AppData, Exercise, MuscleGroup, Session, SessionEntry } from '../src/types'
+import { defaultSettings } from '../src/seed'
+
+const ex = (id: string, muscleGroup: MuscleGroup, extra: Partial<Exercise> = {}): Exercise => ({
+  id,
+  name: id,
+  type: 'barbell',
+  muscleGroup,
+  goal: { kind: 'setsreps', sets: 3, reps: 8 },
+  ...extra,
+})
+
+const entry = (exerciseId: string, extra: Partial<SessionEntry> = {}): SessionEntry => ({
+  exerciseId,
+  goalKind: 'setsreps',
+  weight: 100,
+  targetSets: 3,
+  targetReps: 8,
+  reps: [null, null, null],
+  ...extra,
+})
+
+const session = (entries: SessionEntry[], extra: Partial<Session> = {}): Session => ({
+  id: 's',
+  workoutId: '',
+  workoutName: 'Freeform Workout',
+  date: '2026-12-01',
+  startedAt: Date.parse('2026-12-01T17:00:00Z'),
+  finished: false,
+  entries,
+  notes: '',
+  ...extra,
+})
+
+const data = (sessions: Session[]): AppData => ({
+  exercises: [
+    ex('Bench', 'Chest'),
+    ex('Fly', 'Chest'),
+    ex('OHP', 'Shoulders'),
+    ex('Lateral raise', 'Shoulders', { pinned: true }),
+    ex('Squat', 'Legs'),
+    ex('Curl', 'Biceps'),
+  ],
+  workouts: [],
+  sessions,
+  settings: defaultSettings(),
+})
+
+describe('pickerGroups', () => {
+  it('groups by muscle in the usual order when the workout is empty', () => {
+    const s = session([])
+    const g = pickerGroups(data([s]), s, '')
+    expect(g.map(x => x.group)).toEqual(['Chest', 'Shoulders', 'Biceps', 'Legs'])
+    expect(g.every(x => !x.inSession)).toBe(true)
+  })
+
+  it('moves a group already in the workout to the top and leaves out exercises already added', () => {
+    const s = session([entry('OHP')])
+    const g = pickerGroups(data([s]), s, '')
+    expect(g[0]).toMatchObject({ group: 'Shoulders', inSession: true })
+    expect(g[0].exercises.map(e => e.id)).toEqual(['Lateral raise'])
+    expect(g.slice(1).map(x => x.group)).toEqual(['Chest', 'Biceps', 'Legs'])
+  })
+
+  it('puts the most recently added group first', () => {
+    const s = session([entry('OHP'), entry('Squat')])
+    const g = pickerGroups(data([s]), s, '')
+    expect(g.map(x => [x.group, x.inSession])).toEqual([
+      ['Shoulders', true],
+      ['Chest', false],
+      ['Biceps', false],
+    ])
+    // Legs has nothing left to add, so it drops out; with another leg exercise it would lead.
+    const s2 = session([entry('OHP'), entry('Bench')])
+    expect(pickerGroups(data([s2]), s2, '').map(x => x.group)).toEqual(['Chest', 'Shoulders', 'Biceps', 'Legs'])
+  })
+
+  it('filters by search and hides empty groups', () => {
+    const s = session([])
+    const g = pickerGroups(data([s]), s, 'cU')
+    expect(g.map(x => [x.group, x.exercises.map(e => e.id)])).toEqual([['Biceps', ['Curl']]])
+  })
+
+  it('keeps pinned exercises first inside a group', () => {
+    const s = session([])
+    const shoulders = pickerGroups(data([s]), s, '').find(x => x.group === 'Shoulders')!
+    expect(shoulders.exercises.map(e => e.id)).toEqual(['Lateral raise', 'OHP'])
+  })
+})
+
+describe('drop sets', () => {
+  const withDrops = entry('Bench', {
+    weight: 100,
+    reps: [8, 8, null],
+    drops: [
+      { weight: 70, reps: [6, 5] },
+      { weight: 50, reps: [4, null] },
+    ],
+  })
+
+  it('count toward sets, reps and tonnage at their own weight', () => {
+    expect(entryStats(withDrops, 1)).toEqual({ sets: 5, reps: 31, tonnage: 100 * 16 + 70 * 11 + 50 * 4 })
+    expect(entryStats(withDrops, 2).tonnage).toBe(2 * (100 * 16 + 70 * 11 + 50 * 4))
+  })
+
+  it('server stats match the app', () => {
+    for (const sides of [1, 2] as const) {
+      const a = entryStats(withDrops, sides)
+      const b = apiEntryStats(withDrops, sides)
+      expect({ sets: b.sets, reps: b.reps, tonnage: b.volume }).toEqual(a)
+    }
+  })
+
+  it('entries without drops are unchanged', () => {
+    expect(entryStats(entry('Bench', { reps: [8, 7, null] }), 1)).toEqual({ sets: 2, reps: 15, tonnage: 1500 })
+  })
+
+  it('summarise main sets then each drop', () => {
+    expect(setsSummary(withDrops, w => `${w} lb`)).toBe('100 lb — 8 · 8 · – ▸ 70 lb — 6 · 5 ▸ 50 lb — 4 · –')
+  })
+
+  it('default drop weight: about a quarter off, on the step grid, never below the bar', () => {
+    expect(defaultDropWeight(100, 2.5, 0)).toBe(75)
+    expect(defaultDropWeight(185, 5, 45)).toBe(140) // 45 + round((138.75-45)/5)*5
+    expect(defaultDropWeight(50, 5, 45)).toBe(45)
+    expect(defaultDropWeight(45, 5, 45)).toBe(45)
+    expect(defaultDropWeight(5, 5, 0)).toBe(0)
+    expect(defaultDropWeight(0, 2.5, 0)).toBe(0)
+    // last time's drop wins when it is lighter than where we're dropping from
+    expect(defaultDropWeight(100, 2.5, 0, 60)).toBe(60)
+    expect(defaultDropWeight(100, 2.5, 0, 120)).toBe(75)
+  })
+
+  it('are validated on sync and shown in the AI report', () => {
+    const d = data([session([withDrops], { finished: true })])
+    expect(isAppData(d)).toBe(true)
+    expect(isAppData({ ...d, sessions: [session([{ ...withDrops, drops: [{ weight: '70', reps: [] }] as any }])] })).toBe(false)
+
+    const r = buildReport(d, {
+      now: new Date('2026-12-02T15:00:00Z'),
+      syncedAt: null,
+      baseUrl: 'https://w.test',
+      weeks: 4,
+      sessions: 10,
+    })
+    expect(r.recentSessions[0].exercises[0]).toMatchObject({ drops: withDrops.drops })
+    expect(r.recentSessions[0].totals.volume).toBe(100 * 16 + 70 * 11 + 50 * 4)
+    const md = renderMarkdown(r)
+    expect(md).toContain('8, 8, – ▸ drop 70 lb: 6, 5 ▸ drop 50 lb: 4, –')
+  })
+})

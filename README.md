@@ -3,7 +3,9 @@
 A personal strength-training PWA. Local-first: **all data lives in your browser's localStorage** — no account, no shared database. The only server piece is optional: [AI access](#ai-access-let-chatgpt-gemini-or-claude-read-your-progress) uploads a copy of your log so assistants can read it from a link. Live at https://workout-tracker-livid-five.vercel.app
 
 - Saved Workouts (templates) + freeform sessions (add exercises as you go)
+- The **Add Exercise** picker is split by muscle group; groups already in the current workout move to the top, the most recently added first
 - Rep circles: tap = log target reps, tap again = −1, long-press = +1, `＋` adds an extra set
+- **Drop sets**: `↓ drop` (next to `＋`) adds a lighter weight row with its own circles under a divider. `＋` on a drop adds another set at that drop weight; `↓ drop` again drops further. Drop sets count toward volume at their own weight
 - Per-side loading: dumbbells count double toward volume by default, and cable/machine exercises get a **Per side / Total** switch — 10 reps of a 30 lb dumbbell in each hand is 600 lb moved, not 300
 - Landmine exercises, with a **Single arm / Dual arm** toggle; single-arm work counts double toward volume the same way
 - Plate calculator based on the plates you actually own: split across both sleeves for barbell and EZ bar, all on one side for landmine (the sleeve) and plate-loaded cables (the loading pin)
@@ -75,6 +77,8 @@ The app imports a single JSON file via **Settings → ⬆ Import backup**. Impor
           "reps": [5, 5, 5, 4, null] // one slot per set: reps done, null = set not attempted;
                                      // may be longer than targetSets (extra sets)
         }
+        // optional drop sets, done after the main sets at lighter weights:
+        // "drops": [ { "weight": 135, "reps": [8, 6] }, { "weight": 95, "reps": [7] } ]
         // interval entries instead use:
         // { "exerciseId": "...", "goalKind": "interval", "weight": 0,
         //   "targetSets": 3, "targetReps": 1, "reps": [1, 1, 1],
@@ -98,7 +102,8 @@ The app imports a single JSON file via **Settings → ⬆ Import backup**. Impor
 4. Progress charts read `weight` and `reps` per session, ordered by `startedAt` — so give historical sessions accurate dates and monotonically ordered `startedAt` values (midnight of the date is fine: `new Date("2026-07-20").getTime()`).
 5. Weights are in whatever `settings.unit` says; the app does not convert.
 6. A set that "hit the goal" is `reps[i] === targetReps`; partial sets are smaller numbers; skipped sets are `null`.
-7. For single-arm work, `weight` is the load on **one** side and `reps` are the reps **per** side — set `perSide: true` and the app doubles the tonnage for you. Don't pre-double either number yourself.
+7. Drop sets go in the entry's optional `drops` array, one object per weight dropped to, each with its own `reps` list. They count toward sets, reps and volume at their own weight; top weight and estimated 1RM use the main `weight`/`reps` only.
+8. For single-arm work, `weight` is the load on **one** side and `reps` are the reps **per** side — set `perSide: true` and the app doubles the tonnage for you. Don't pre-double either number yourself.
 
 Sanity-check a generated file by importing it and looking at the Progress and History tabs.
 

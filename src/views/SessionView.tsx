@@ -3,8 +3,17 @@ import { useStore } from '../store'
 import { useNav } from '../nav'
 import { TimerPresets, useTimer } from '../timer'
 import { LoadStyle, calcPlates, loadStyleFor, nextWeight, plateColor, plateHeight, weightStepFor } from '../plates'
-import { entryRatio, formatDate, lastLogFor, makeEntry, ratioColor, repsSummary } from '../sessions'
-import { EXERCISE_TYPE_LABELS, PlateInv, Session, SessionEntry, goalLabel, pinnedFirst, sidesFor } from '../types'
+import {
+  defaultDropWeight,
+  entryRatio,
+  formatDate,
+  lastLogFor,
+  makeEntry,
+  pickerGroups,
+  ratioColor,
+  setsSummary,
+} from '../sessions'
+import { EXERCISE_TYPE_LABELS, MUSCLE_COLORS, PlateInv, Session, SessionEntry, goalLabel, sidesFor } from '../types'
 
 // Keep the screen awake mid-workout (chalky hands shouldn't have to unlock a phone)
 function useWakeLock() {
@@ -52,11 +61,7 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
   const isFreeform = session.workoutId === ''
   const backTo = editingPast ? ({ name: 'history' } as const) : ({ name: 'home' } as const)
 
-  const available = pinnedFirst(
-    data.exercises.filter(
-      e => !session.entries.some(en => en.exerciseId === e.id) && e.name.toLowerCase().includes(search.toLowerCase())
-    )
-  )
+  const groups = pickerGroups(data, session, search)
 
   const addExercise = (exId: string) => {
     const entry = makeEntry(data, exId)
@@ -140,15 +145,24 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
         <div className="card picker">
           <input autoFocus placeholder="Search exercises…" value={search} onChange={e => setSearch(e.target.value)} />
           <div className="pickerlist">
-            {available.map(e => (
-              <button key={e.id} className="pickeritem" onClick={() => addExercise(e.id)}>
-                <span>{e.pinned ? '★ ' : ''}{e.name}</span>
-                <span className="sub">
-                  {EXERCISE_TYPE_LABELS[e.type]} · {goalLabel(e.goal)}
-                </span>
-              </button>
+            {groups.map(g => (
+              <div key={g.group} className="pickergroup">
+                <div className="pickergroup-head">
+                  <span className="pickergroup-dot" style={{ background: MUSCLE_COLORS[g.group] ?? 'var(--dim)' }} />
+                  <span>{g.group}</span>
+                  {g.inSession && <span className="pickergroup-tag">in this workout</span>}
+                </div>
+                {g.exercises.map(e => (
+                  <button key={e.id} className="pickeritem" onClick={() => addExercise(e.id)}>
+                    <span>{e.pinned ? '★ ' : ''}{e.name}</span>
+                    <span className="sub">
+                      {EXERCISE_TYPE_LABELS[e.type]} · {goalLabel(e.goal)}
+                    </span>
+                  </button>
+                ))}
+              </div>
             ))}
-            {available.length === 0 && <p className="sub">No matches.</p>}
+            {groups.length === 0 && <p className="sub">No matches.</p>}
           </div>
           <div className="pickerfoot">
             <button
@@ -217,40 +231,69 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
     }))
 
   const step = weightStepFor(ex?.type, s.weightStep)
-  const bumpWeight = (dir: 1 | -1) => {
-    updEntry(en => ({ ...en, weight: nextWeight(en.weight, dir, step, isBarType ? barW : 0) }))
-  }
+  const minW = isBarType ? barW : 0
+  const drops = entry.drops ?? []
 
-  const tap = (i: number) => {
-    const v = entry.reps[i]
+  // Segment -1 is the main sets; 0, 1, … are the drops in order.
+  type Seg = number
+  const segReps = (seg: Seg) => (seg < 0 ? entry.reps : drops[seg]?.reps ?? [])
+  const updSeg = (seg: Seg, fn: (d: { weight: number; reps: (number | null)[] }) => { weight: number; reps: (number | null)[] }) =>
+    updEntry(en => {
+      if (seg < 0) return { ...en, ...fn({ weight: en.weight, reps: en.reps }) }
+      return { ...en, drops: (en.drops ?? []).map((d, k) => (k === seg ? fn(d) : d)) }
+    })
+  const setRep = (seg: Seg, i: number, next: number | null) =>
+    updSeg(seg, d => ({ ...d, reps: d.reps.map((r, j) => (j === i ? next : r)) }))
+
+  const bumpWeight = (seg: Seg, dir: 1 | -1) =>
+    updSeg(seg, d => ({ ...d, weight: nextWeight(d.weight, dir, step, minW) }))
+
+  const tap = (seg: Seg, i: number) => {
+    const v = segReps(seg)[i]
     let next: number | null
     if (v === null) next = interval ? 1 : entry.targetReps
     else if (v === 0) next = null
     else next = interval ? null : v - 1
-    updEntry(en => ({ ...en, reps: en.reps.map((r, j) => (j === i ? next : r)) }))
+    setRep(seg, i, next)
     if (v === null) start(interval && spec ? Math.max(5, spec.restSec) : s.defaultTimerSec)
   }
 
-  const longPress = (i: number) => {
+  const longPress = (seg: Seg, i: number) => {
     if (interval) {
-      tap(i)
+      tap(seg, i)
       return
     }
-    const v = entry.reps[i]
-    const next = v === null ? entry.targetReps + 1 : v + 1
-    updEntry(en => ({ ...en, reps: en.reps.map((r, j) => (j === i ? next : r)) }))
+    const v = segReps(seg)[i]
+    setRep(seg, i, v === null ? entry.targetReps + 1 : v + 1)
     if (v === null) start(s.defaultTimerSec)
   }
 
-  const addSet = () => updEntry(en => ({ ...en, reps: [...en.reps, null] }))
-  const removeExtraSet = () =>
-    updEntry(en =>
-      en.reps.length > en.targetSets && en.reps[en.reps.length - 1] === null
-        ? { ...en, reps: en.reps.slice(0, -1) }
-        : en
+  const addSet = (seg: Seg) => updSeg(seg, d => ({ ...d, reps: [...d.reps, null] }))
+  // Main sets keep their target count; a drop keeps at least one circle (✕
+  // removes the whole drop).
+  const floorOf = (seg: Seg) => (seg < 0 ? entry.targetSets : 1)
+  const canRemoveSet = (seg: Seg) => {
+    const reps = segReps(seg)
+    return reps.length > floorOf(seg) && reps[reps.length - 1] === null
+  }
+  const removeSet = (seg: Seg) =>
+    updSeg(seg, d =>
+      d.reps.length > floorOf(seg) && d.reps[d.reps.length - 1] === null ? { ...d, reps: d.reps.slice(0, -1) } : d
     )
 
-  const hasExtraUnused = entry.reps.length > entry.targetSets && entry.reps[entry.reps.length - 1] === null
+  const addDrop = () =>
+    updEntry(en => {
+      const ds = en.drops ?? []
+      const from = ds.length ? ds[ds.length - 1].weight : en.weight
+      const weight = defaultDropWeight(from, step, minW, last?.drops?.[ds.length]?.weight)
+      return { ...en, drops: [...ds, { weight, reps: [null] }] }
+    })
+  const removeDrop = (k: number) =>
+    updEntry(en => {
+      const ds = (en.drops ?? []).filter((_, j) => j !== k)
+      const { drops: _old, ...rest } = en
+      return ds.length ? { ...rest, drops: ds } : rest
+    })
   const ratio = entryRatio(entry)
   const logged = entry.reps.some(r => r !== null)
 
@@ -285,59 +328,105 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
 
       {last && (
         <div className="lastlog">
-          Last: {last.weight > 0 ? `${last.weight} ${s.unit}${perSide ? '/side' : ''} — ` : ''}
-          {repsSummary(last.reps)} <span className="sub">({formatDate(last.date)})</span>
+          Last: {setsSummary(last, w => (w > 0 ? `${w} ${s.unit}${perSide ? '/side' : ''}` : ''))}{' '}
+          <span className="sub">({formatDate(last.date)})</span>
         </div>
       )}
 
-      <div className="weightrow">
-        <button className="stepbtn" onClick={() => bumpWeight(-1)} aria-label={`Decrease weight by ${step} ${s.unit}`}>−</button>
-        <div className="weightval">
-          <span className="weightnum">{entry.weight}</span>
-          <span className="weightunit">
-            {s.unit}
-            {ex?.type === 'calisthenics' ? ' added' : ''}
-            {perSide ? ' per side' : ''} · ±{step}
-          </span>
-        </div>
-        <button className="stepbtn" onClick={() => bumpWeight(1)} aria-label={`Increase weight by ${step} ${s.unit}`}>＋</button>
-      </div>
+      {[-1, ...drops.map((_, k) => k)].map(seg => {
+        const isDrop = seg >= 0
+        const weight = isDrop ? drops[seg].weight : entry.weight
+        const reps = segReps(seg)
+        const isLast = seg === drops.length - 1
+        const what = isDrop ? `drop ${seg + 1} weight` : 'weight'
+        return (
+          <div key={seg} className={isDrop ? 'dropseg' : 'mainseg'}>
+            {isDrop && (
+              <div className="dropdivider">
+                <span>Drop {seg + 1}</span>
+                {reps.every(r => r === null) && (
+                  <button className="iconbtn danger" onClick={() => removeDrop(seg)} aria-label={`Remove drop ${seg + 1}`}>✕</button>
+                )}
+              </div>
+            )}
 
-      {loadStyle && (
-        <PlateCalc total={entry.weight} bar={isBarType ? barW : 0} load={loadStyle} plates={s.plates} unit={s.unit} />
-      )}
+            <div className={'weightrow' + (isDrop ? ' drop' : '')}>
+              <button
+                className={'stepbtn' + (isDrop ? ' small' : '')}
+                onClick={() => bumpWeight(seg, -1)}
+                aria-label={`Decrease ${what} by ${step} ${s.unit}`}
+              >
+                −
+              </button>
+              <div className="weightval">
+                <span className="weightnum">{weight}</span>
+                <span className="weightunit">
+                  {s.unit}
+                  {ex?.type === 'calisthenics' ? ' added' : ''}
+                  {perSide ? ' per side' : ''} · ±{step}
+                </span>
+              </div>
+              <button
+                className={'stepbtn' + (isDrop ? ' small' : '')}
+                onClick={() => bumpWeight(seg, 1)}
+                aria-label={`Increase ${what} by ${step} ${s.unit}`}
+              >
+                ＋
+              </button>
+            </div>
 
-      <div className="circles">
-        {entry.reps.map((v, i) => {
-          const target = interval ? 1 : entry.targetReps
-          const empty = v === null
-          const over = v !== null && v > target
-          const label = empty
-            ? interval
-              ? String(i + 1)
-              : String(entry.targetReps)
-            : interval
-              ? '✓'
-              : String(v)
-          const bg = empty ? undefined : ratioColor(v! / target)
-          return (
-            <RepCircle
-              key={i}
-              label={label}
-              empty={empty}
-              over={over}
-              bg={bg}
-              onTap={() => tap(i)}
-              onLongPress={() => longPress(i)}
-            />
-          )
-        })}
-        <button className="repcircle addset" onClick={addSet} aria-label="Add an extra set">＋</button>
-        {hasExtraUnused && (
-          <button className="repcircle removeset" onClick={removeExtraSet} aria-label="Remove extra set">−</button>
-        )}
+            {loadStyle && (
+              <PlateCalc total={weight} bar={isBarType ? barW : 0} load={loadStyle} plates={s.plates} unit={s.unit} />
+            )}
+
+            <div className="circles">
+              {reps.map((v, i) => {
+                const target = interval ? 1 : entry.targetReps
+                const empty = v === null
+                const over = v !== null && v > target
+                const label = empty
+                  ? interval
+                    ? String(i + 1)
+                    : String(entry.targetReps)
+                  : interval
+                    ? '✓'
+                    : String(v)
+                const bg = empty ? undefined : ratioColor(v! / target)
+                return (
+                  <RepCircle
+                    key={i}
+                    label={label}
+                    empty={empty}
+                    over={over}
+                    bg={bg}
+                    onTap={() => tap(seg, i)}
+                    onLongPress={() => longPress(seg, i)}
+                  />
+                )
+              })}
+              <button
+                className="repcircle addset"
+                onClick={() => addSet(seg)}
+                aria-label={isDrop ? `Add another set at drop ${seg + 1} weight` : 'Add an extra set'}
+              >
+                ＋
+              </button>
+              {!interval && isLast && (
+                <button className="repcircle adddrop" onClick={addDrop} aria-label="Add a drop set at a lighter weight">
+                  <span>↓</span>
+                  <span className="adddrop-text">drop</span>
+                </button>
+              )}
+              {canRemoveSet(seg) && (
+                <button className="repcircle removeset" onClick={() => removeSet(seg)} aria-label="Remove the last empty set">−</button>
+              )}
+            </div>
+          </div>
+        )
+      })}
+      <div className="circleshint">
+        tap = log set · tap again = −1 rep · hold = +1 rep{!interval ? ' · ↓ = drop set at a lighter weight' : ''}
       </div>
-      <div className="circleshint">tap = log set · tap again = −1 rep · hold = +1 rep</div>
     </div>
   )
 }

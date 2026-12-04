@@ -53,6 +53,7 @@ export function exerciseHistory(data: AppData, query: string, limit = 200) {
           workout: s.workoutName,
           weight: e.weight,
           reps: e.reps,
+          ...(e.drops?.length ? { drops: e.drops.map(d => ({ weight: d.weight, reps: d.reps })) } : {}),
           target: e.goalKind === 'interval' ? 'interval' : `${e.targetSets}×${e.targetReps}`,
         }))
     )
@@ -81,7 +82,7 @@ export function exerciseHistoryMarkdown(data: AppData, query: string): string {
   return h.matches
     .map(m => {
       const lines = m.entries.map(
-        e => `- ${e.date} (${e.workout}): ${e.weight} ${h.unit}${m.perSide ? '/side' : ''} × ${e.reps.map(r => (r === null ? '–' : r)).join(', ')} (target ${e.target})`
+        e => `- ${e.date} (${e.workout}): ${e.weight} ${h.unit}${m.perSide ? '/side' : ''} × ${e.reps.map(r => (r === null ? '–' : r)).join(', ')}${('drops' in e ? e.drops ?? [] : []).map(d => ` ▸ drop ${d.weight} ${h.unit}: ${d.reps.map(r => (r === null ? '–' : r)).join(', ')}`).join('')} (target ${e.target})`
       )
       return [
         `## ${m.exercise} (${m.type}, ${m.muscleGroup}${m.perSide ? ', weight is per side' : ''})`,

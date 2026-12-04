@@ -23,7 +23,16 @@ export function isAppData(v: unknown): v is AppData {
           typeof e.exerciseId === 'string' &&
           typeof e.weight === 'number' &&
           Array.isArray(e.reps) &&
-          e.reps.every(r => r === null || typeof r === 'number')
+          e.reps.every(r => r === null || typeof r === 'number') &&
+          (e.drops === undefined ||
+            (Array.isArray(e.drops) &&
+              e.drops.every(
+                d =>
+                  isObj(d) &&
+                  typeof d.weight === 'number' &&
+                  Array.isArray(d.reps) &&
+                  d.reps.every(r => r === null || typeof r === 'number')
+              )))
       )
   )
   return exercisesOk && sessionsOk

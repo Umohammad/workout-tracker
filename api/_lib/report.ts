@@ -19,18 +19,28 @@ export function sidesFor(ex: Pick<Exercise, 'type' | 'perSide'> | undefined): 1 
   return (ex.perSide ?? PER_SIDE_DEFAULT[ex.type] ?? false) ? 2 : 1
 }
 
-// Mirrors entryStats in src/sessions.ts: a set counts once it has reps, and
-// bodyweight work adds sets and reps but no tonnage.
+// Mirrors entryStats in src/sessions.ts: a set counts once it has reps,
+// bodyweight work adds sets and reps but no tonnage, and each drop set counts
+// at its own weight.
 export function entryStats(e: SessionEntry, sides: 1 | 2) {
   let sets = 0
   let reps = 0
-  for (const r of e.reps) {
-    if (r === null || r <= 0) continue
-    sets++
-    reps += r
+  let volume = 0
+  for (const seg of [{ weight: e.weight, reps: e.reps }, ...(e.drops ?? [])]) {
+    let segReps = 0
+    for (const r of seg.reps) {
+      if (r === null || r <= 0) continue
+      sets++
+      segReps += r
+    }
+    reps += segReps
+    if (seg.weight > 0) volume += seg.weight * segReps * sides
   }
-  return { sets, reps, volume: e.weight > 0 ? e.weight * reps * sides : 0 }
+  return { sets, reps, volume }
 }
+
+// Drop sets as the report shows them; omitted when an entry has none.
+export const dropsOf = (e: SessionEntry) => (e.drops?.length ? { drops: e.drops.map(d => ({ weight: d.weight, reps: d.reps })) } : {})
 
 // Mirrors est1RM in src/views/Progress.tsx: Epley off the best set, per side.
 export function est1RM(e: SessionEntry): number {
@@ -227,6 +237,7 @@ export function buildReport(data: AppData, opts: ReportOptions) {
           date,
           weight: e.weight,
           reps: e.reps,
+          ...dropsOf(e),
           target: target(e),
           ...(weighted ? { estimated1RM: est1RM(e) } : {}),
           volume: round(entryStats(e, sidesFor(ex)).volume),
@@ -250,6 +261,7 @@ export function buildReport(data: AppData, opts: ReportOptions) {
           weight: e.weight,
           ...(ex && sidesFor(ex) === 2 ? { perSide: true } : {}),
           reps: e.reps,
+          ...dropsOf(e),
           target: target(e),
         }
       }),
@@ -292,6 +304,7 @@ function about(unit: string, opts: ReportOptions) {
       `All weights are in ${unit}. The app never converts units.`,
       'Only finished workouts are counted. A workout still being logged is listed separately as in progress.',
       'Reps are one number per set: reps completed. A skipped set is null in JSON and – in text. A set hit its goal when its reps equal the target reps.',
+      'Drop sets: `drops` (JSON) or ▸ drop … (text) lists sets done right after the main sets at a lighter weight, each drop with its own weight and reps. Drop sets count toward sets, reps and volume at their own weight; best weight and estimated 1RM use the main sets only.',
       'Volume = weight × reps, summed. For exercises where the weight is ONE side (dumbbells, single-arm work), volume counts the load twice. Bodyweight work (weight 0) adds sets and reps but no volume.',
       'Estimated 1RM uses the Epley formula on the best set (reps capped at 12). For one-side exercises it is the one-side estimate.',
       'Dates are the local calendar date of the workout. Weeks start on Monday, and the latest week is still in progress.',

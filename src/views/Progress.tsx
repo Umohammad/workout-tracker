@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useStore } from '../store'
-import { entryRatio, formatDate, ratioColor, repsSummary } from '../sessions'
-import { MUSCLE_GROUPS, SessionEntry, sidesFor } from '../types'
+import { entryRatio, entryStats, formatDate, ratioColor, repsSummary } from '../sessions'
+import { DropSet, MUSCLE_GROUPS, SessionEntry, sidesFor } from '../types'
 
 type Metric = 'weight' | '1rm' | 'volume'
 
@@ -10,12 +10,15 @@ interface Point {
   weight: number
   ratio: number
   reps: (number | null)[]
+  drops?: DropSet[]
   targetSets: number
   targetReps: number
   value: number // value under the current metric
 }
 
-// Epley estimate off the best single set. Deliberately per side: the 1RM of a
+// Epley estimate off the best single set of the main sets (a drop set is
+// lighter and done tired, so it never says anything about your max).
+// Deliberately per side: the 1RM of a
 // single-arm press is what one arm can do, which is the number you program off.
 function est1RM(e: SessionEntry): number {
   let best = 0
@@ -28,10 +31,11 @@ function est1RM(e: SessionEntry): number {
 }
 
 // Total work: weight × reps summed, doubled for per-side work (a 30 lb dumbbell
-// in each hand moves 60 lb a rep). For bodyweight work it's just total reps.
+// in each hand moves 60 lb a rep). Drop sets add their own weight × reps. For
+// bodyweight work it's just total reps.
 function volumeOf(e: SessionEntry, sides: 1 | 2): number {
-  const totalReps = e.reps.reduce<number>((a, b) => a + (b ?? 0), 0)
-  return e.weight > 0 ? e.weight * totalReps * sides : totalReps
+  const st = entryStats(e, sides)
+  return e.weight > 0 ? st.tonnage : st.reps
 }
 
 export default function Progress({ initialExerciseId }: { initialExerciseId?: string }) {
@@ -64,6 +68,7 @@ export default function Progress({ initialExerciseId }: { initialExerciseId?: st
     weight: e.weight,
     ratio: entryRatio(e),
     reps: e.reps,
+    drops: e.drops,
     targetSets: e.targetSets,
     targetReps: e.targetReps,
     value: effMetric === 'weight' ? e.weight : effMetric === '1rm' ? est1RM(e) : volumeOf(e, sides),
@@ -248,6 +253,11 @@ export default function Progress({ initialExerciseId }: { initialExerciseId?: st
               <div className="sub">
                 {selPt.weight} {unit}{sides === 2 ? ' per side' : ''} · target {selPt.targetSets}×{selPt.targetReps} · sets:{' '}
                 {repsSummary(selPt.reps)}
+                {(selPt.drops ?? []).map((d, k) => (
+                  <span key={k}>
+                    {' '}▸ drop {d.weight} {unit}: {repsSummary(d.reps)}
+                  </span>
+                ))}
               </div>
               <div className="sub dim">Tap any point on the graph for details.</div>
             </div>

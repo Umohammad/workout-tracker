@@ -22,6 +22,9 @@ const cell = (s: string) => s.replace(/\s+/g, ' ').replace(/\|/g, '/').trim()
 const pct = (p: number | null) => (p === null ? 'n/a' : `${p > 0 ? '+' : ''}${p}%`)
 
 const reps = (r: (number | null)[]) => r.map(v => (v === null ? '–' : String(v))).join(', ')
+// Drop sets after the main sets: " ▸ drop 70 lb: 8, 6".
+const drops = (d: { weight: number; reps: (number | null)[] }[] | undefined, u: string) =>
+  (d ?? []).map(x => ` ▸ drop ${x.weight > 0 ? `${x.weight} ${u}` : 'bodyweight'}: ${reps(x.reps)}`).join('')
 
 function muscles(m: Partial<Record<string, number>>): string {
   const parts = Object.entries(m)
@@ -130,7 +133,7 @@ export function renderMarkdown(r: Report): string {
         ex.recent.map(l => [
           day(l.date),
           l.weight,
-          reps(l.reps),
+          reps(l.reps) + drops('drops' in l ? l.drops : undefined, u),
           l.target,
           ...(weighted ? [('estimated1RM' in l ? l.estimated1RM : '') as string | number] : []),
           num(l.volume),
@@ -142,7 +145,7 @@ export function renderMarkdown(r: Report): string {
   const describe = (s: Report['recentSessions'][number] | NonNullable<Report['workoutInProgress']>) => {
     const lines = s.exercises.map(
       e =>
-        `- ${cell(e.name)}: ${e.weight > 0 ? `${e.weight} ${u}${'perSide' in e ? ' per side' : ''}` : 'bodyweight'} × ${reps(e.reps)} (target ${e.target})`
+        `- ${cell(e.name)}: ${e.weight > 0 ? `${e.weight} ${u}${'perSide' in e ? ' per side' : ''}` : 'bodyweight'} × ${reps(e.reps)}${drops('drops' in e ? e.drops : undefined, u)} (target ${e.target})`
     )
     if (lines.length === 0) lines.push('- (nothing logged)')
     if (s.notes) lines.push(`- Notes: ${cell(s.notes)}`)

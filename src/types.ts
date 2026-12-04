@@ -126,6 +126,16 @@ export interface SessionEntry {
   // One slot per set; null = not attempted yet. May grow beyond targetSets (extra sets).
   reps: (number | null)[]
   intervalSpec?: { activeSec: number; restSec: number; intervals: number }
+  // Drop sets, in the order they were dropped to. Each drop is a lighter weight
+  // with its own circles: several circles at one weight = the same drop done
+  // after several sets; several drops = stripping weight more than once.
+  // Absent on entries logged before drop sets existed.
+  drops?: DropSet[]
+}
+
+export interface DropSet {
+  weight: number
+  reps: (number | null)[]
 }
 
 export interface Session {
