@@ -5,7 +5,7 @@ A personal strength-training PWA. Local-first: **all data lives in your browser'
 - Saved Workouts (templates) + freeform sessions (add exercises as you go)
 - The **Add Exercise** picker is split by muscle group; groups already in the current workout move to the top, the most recently added first
 - Rep circles: tap = log target reps, tap again = −1, long-press = +1, `＋` adds an extra set
-- **Drop sets**: `↓ drop` (next to `＋`) adds a lighter weight row with its own circles under a divider. `＋` on a drop adds another set at that drop weight; `↓ drop` again drops further. Drop sets count toward volume at their own weight
+- **Drop sets**: `↓ drop` (next to `＋`) continues the row of circles after a yellow divider, at a lighter weight set in a small card above the circles (with that weight's plates). `＋` adds another set at the newest drop's weight; `↓ drop` again drops further. Drop sets count toward volume at their own weight
 - Per-side loading: dumbbells count double toward volume by default, and cable/machine exercises get a **Per side / Total** switch — 10 reps of a 30 lb dumbbell in each hand is 600 lb moved, not 300
 - Landmine exercises, with a **Single arm / Dual arm** toggle; single-arm work counts double toward volume the same way
 - Plate calculator based on the plates you actually own: split across both sleeves for barbell and EZ bar, all on one side for landmine (the sleeve) and plate-loaded cables (the loading pin)

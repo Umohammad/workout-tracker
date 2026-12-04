@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, ReactNode, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { useNav } from '../nav'
 import { TimerPresets, useTimer } from '../timer'
@@ -272,10 +272,6 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
   // Main sets keep their target count; a drop keeps at least one circle (✕
   // removes the whole drop).
   const floorOf = (seg: Seg) => (seg < 0 ? entry.targetSets : 1)
-  const canRemoveSet = (seg: Seg) => {
-    const reps = segReps(seg)
-    return reps.length > floorOf(seg) && reps[reps.length - 1] === null
-  }
   const removeSet = (seg: Seg) =>
     updSeg(seg, d =>
       d.reps.length > floorOf(seg) && d.reps[d.reps.length - 1] === null ? { ...d, reps: d.reps.slice(0, -1) } : d
@@ -294,6 +290,17 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
       const { drops: _old, ...rest } = en
       return ds.length ? { ...rest, drops: ds } : rest
     })
+
+  // ＋ and − at the end of the row work on whatever comes last: the main sets,
+  // or the newest drop. Taking the last empty circle off a drop removes it.
+  const lastSeg: Seg = drops.length - 1
+  const lastReps = segReps(lastSeg)
+  const lastEmpty = lastReps.length > 0 && lastReps[lastReps.length - 1] === null
+  const canRemoveLast = lastEmpty && (lastSeg >= 0 || lastReps.length > entry.targetSets)
+  const removeLast = () => {
+    if (lastSeg >= 0 && lastReps.length === 1) removeDrop(lastSeg)
+    else removeSet(lastSeg)
+  }
   const ratio = entryRatio(entry)
   const logged = entry.reps.some(r => r !== null)
 
@@ -333,115 +340,98 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
         </div>
       )}
 
-      {[-1, ...drops.map((_, k) => k)].map(seg => {
-        const isDrop = seg >= 0
-        const weight = isDrop ? drops[seg].weight : entry.weight
-        const reps = segReps(seg)
-        const isLast = seg === drops.length - 1
-        const what = isDrop ? `drop ${seg + 1} weight` : 'weight'
-        return (
-          <div key={seg} className={isDrop ? 'dropseg' : 'mainseg'}>
-            {isDrop && (
-              <div className="dropdivider">
-                <span>Drop {seg + 1}</span>
-                {reps.every(r => r === null) && (
-                  <button className="iconbtn danger" onClick={() => removeDrop(seg)} aria-label={`Remove drop ${seg + 1}`}>✕</button>
-                )}
-              </div>
-            )}
+      <div className="weightrow">
+        <button className="stepbtn" onClick={() => bumpWeight(-1, -1)} aria-label={`Decrease weight by ${step} ${s.unit}`}>−</button>
+        <div className="weightval">
+          <span className="weightnum">{entry.weight}</span>
+          <span className="weightunit">
+            {s.unit}
+            {ex?.type === 'calisthenics' ? ' added' : ''}
+            {perSide ? ' per side' : ''} · ±{step}
+          </span>
+        </div>
+        <button className="stepbtn" onClick={() => bumpWeight(-1, 1)} aria-label={`Increase weight by ${step} ${s.unit}`}>＋</button>
+      </div>
 
-            <div className={'weightrow' + (isDrop ? ' drop' : '')}>
-              <button
-                className={'stepbtn' + (isDrop ? ' small' : '')}
-                onClick={() => bumpWeight(seg, -1)}
-                aria-label={`Decrease ${what} by ${step} ${s.unit}`}
-              >
-                −
-              </button>
-              <div className="weightval">
-                <span className="weightnum">{weight}</span>
-                <span className="weightunit">
-                  {s.unit}
-                  {ex?.type === 'calisthenics' ? ' added' : ''}
-                  {perSide ? ' per side' : ''} · ±{step}
-                </span>
-              </div>
-              <button
-                className={'stepbtn' + (isDrop ? ' small' : '')}
-                onClick={() => bumpWeight(seg, 1)}
-                aria-label={`Increase ${what} by ${step} ${s.unit}`}
-              >
-                ＋
-              </button>
-            </div>
+      {loadStyle && drops.length === 0 && (
+        <PlateCalc total={entry.weight} bar={isBarType ? barW : 0} load={loadStyle} plates={s.plates} unit={s.unit} />
+      )}
 
-            {loadStyle && !isDrop && drops.length === 0 && (
-              <PlateCalc total={weight} bar={isBarType ? barW : 0} load={loadStyle} plates={s.plates} unit={s.unit} />
-            )}
-            {/* With drops, every weight's plates sit side by side in one strip
-                under the main weight, so the whole strip-down reads at a glance. */}
-            {loadStyle && !isDrop && drops.length > 0 && (
-              <div className="platestrip">
-                {[entry.weight, ...drops.map(d => d.weight)].map((w, k) => (
-                  <PlateCalc
-                    key={k}
-                    compact
-                    title={k === 0 ? 'Main' : `Drop ${k}`}
-                    total={w}
-                    bar={isBarType ? barW : 0}
-                    load={loadStyle}
-                    plates={s.plates}
-                    unit={s.unit}
-                  />
-                ))}
-              </div>
-            )}
-
-            <div className="circles">
-              {reps.map((v, i) => {
-                const target = interval ? 1 : entry.targetReps
-                const empty = v === null
-                const over = v !== null && v > target
-                const label = empty
-                  ? interval
-                    ? String(i + 1)
-                    : String(entry.targetReps)
-                  : interval
-                    ? '✓'
-                    : String(v)
-                const bg = empty ? undefined : ratioColor(v! / target)
-                return (
-                  <RepCircle
-                    key={i}
-                    label={label}
-                    empty={empty}
-                    over={over}
-                    bg={bg}
-                    onTap={() => tap(seg, i)}
-                    onLongPress={() => longPress(seg, i)}
-                  />
-                )
-              })}
-              <button
-                className="repcircle addset"
-                onClick={() => addSet(seg)}
-                aria-label={isDrop ? `Add another set at drop ${seg + 1} weight` : 'Add an extra set'}
-              >
-                ＋
-              </button>
-              {!interval && isLast && (
-                <button className="repcircle adddrop" onClick={addDrop} aria-label="Add a drop set at a lighter weight">
-                  <span>↓</span>
-                  <span className="adddrop-text">drop</span>
-                </button>
+      {/* With drops, each drop's weight (and every weight's plates) sit side by
+          side in one strip; the circles below stay one continuous row. */}
+      {drops.length > 0 && (
+        <div className="segstrip">
+          {loadStyle && (
+            <SegCard title="Main" weight={entry.weight} unit={s.unit}>
+              <PlateCalc compact total={entry.weight} bar={isBarType ? barW : 0} load={loadStyle} plates={s.plates} unit={s.unit} />
+            </SegCard>
+          )}
+          {drops.map((d, k) => (
+            <SegCard
+              key={k}
+              drop
+              title={`Drop ${k + 1}`}
+              weight={d.weight}
+              unit={s.unit}
+              onBump={dir => bumpWeight(k, dir)}
+              onRemove={d.reps.every(r => r === null) ? () => removeDrop(k) : undefined}
+            >
+              {loadStyle && (
+                <PlateCalc compact total={d.weight} bar={isBarType ? barW : 0} load={loadStyle} plates={s.plates} unit={s.unit} />
               )}
-              {canRemoveSet(seg) && (
-                <button className="repcircle removeset" onClick={() => removeSet(seg)} aria-label="Remove the last empty set">−</button>
-              )}
-            </div>
-          </div>
-        )
-      })}
+            </SegCard>
+          ))}
+        </div>
+      )}
+
+      <div className="circles">
+        {[-1, ...drops.map((_, k) => k)].map(seg => (
+          <Fragment key={seg}>
+            {seg >= 0 && <span className="dropdiv" role="separator" aria-label={`Drop ${seg + 1}: ${drops[seg].weight} ${s.unit}`} />}
+            {segReps(seg).map((v, i) => {
+              const target = interval ? 1 : entry.targetReps
+              const empty = v === null
+              const over = v !== null && v > target
+              const label = empty
+                ? interval
+                  ? String(i + 1)
+                  : String(entry.targetReps)
+                : interval
+                  ? '✓'
+                  : String(v)
+              const bg = empty ? undefined : ratioColor(v! / target)
+              return (
+                <RepCircle
+                  key={i}
+                  label={label}
+                  empty={empty}
+                  over={over}
+                  drop={seg >= 0}
+                  bg={bg}
+                  onTap={() => tap(seg, i)}
+                  onLongPress={() => longPress(seg, i)}
+                />
+              )
+            })}
+          </Fragment>
+        ))}
+        <button
+          className="repcircle addset"
+          onClick={() => addSet(lastSeg)}
+          aria-label={lastSeg >= 0 ? `Add another set at drop ${lastSeg + 1} weight` : 'Add an extra set'}
+        >
+          ＋
+        </button>
+        {!interval && (
+          <button className="repcircle adddrop" onClick={addDrop} aria-label="Add a drop set at a lighter weight">
+            <span>↓</span>
+            <span className="adddrop-text">drop</span>
+          </button>
+        )}
+        {canRemoveLast && (
+          <button className="repcircle removeset" onClick={removeLast} aria-label="Remove the last empty set">−</button>
+        )}
+      </div>
       <div className="circleshint">
         tap = log set · tap again = −1 rep · hold = +1 rep{!interval ? ' · ↓ = drop set at a lighter weight' : ''}
       </div>
@@ -453,6 +443,7 @@ function RepCircle({
   label,
   empty,
   over,
+  drop = false,
   bg,
   onTap,
   onLongPress,
@@ -460,6 +451,7 @@ function RepCircle({
   label: string
   empty: boolean
   over: boolean
+  drop?: boolean
   bg?: string
   onTap: () => void
   onLongPress: () => void
@@ -497,7 +489,7 @@ function RepCircle({
 
   return (
     <button
-      className={'repcircle' + (empty ? ' empty' : ' filled') + (over ? ' over' : '')}
+      className={'repcircle' + (empty ? ' empty' : ' filled') + (over ? ' over' : '') + (drop ? ' drop' : '')}
       style={empty ? undefined : { background: bg }}
       onPointerDown={down}
       onPointerUp={up}
@@ -507,6 +499,48 @@ function RepCircle({
     >
       {label}
     </button>
+  )
+}
+
+// One weight in the drop strip: its name, its weight (with − / ＋ for a drop),
+// and, for plate-loaded exercises, the plates.
+function SegCard({
+  title,
+  weight,
+  unit,
+  drop = false,
+  onBump,
+  onRemove,
+  children,
+}: {
+  title: string
+  weight: number
+  unit: string
+  drop?: boolean
+  onBump?: (dir: 1 | -1) => void
+  onRemove?: () => void
+  children?: ReactNode
+}) {
+  return (
+    <div className={'segcard' + (drop ? ' drop' : '')}>
+      <div className="segcard-head">
+        <span>{title}</span>
+        {onRemove && (
+          <button className="segcard-x" onClick={onRemove} aria-label={`Remove ${title.toLowerCase()}`}>✕</button>
+        )}
+      </div>
+      <div className="segcard-weight">
+        {onBump && (
+          <button className="segbtn" onClick={() => onBump(-1)} aria-label={`Decrease ${title.toLowerCase()} weight`}>−</button>
+        )}
+        {/* the unit is on the main weight row; leaving it off keeps three cards on a phone */}
+        <strong aria-label={`${weight} ${unit}`}>{weight}</strong>
+        {onBump && (
+          <button className="segbtn" onClick={() => onBump(1)} aria-label={`Increase ${title.toLowerCase()} weight`}>＋</button>
+        )}
+      </div>
+      {children}
+    </div>
   )
 }
 
@@ -523,7 +557,6 @@ function PlateCalc({
   plates,
   unit,
   compact = false,
-  title,
 }: {
   total: number
   bar: number
@@ -531,7 +564,6 @@ function PlateCalc({
   plates: PlateInv[]
   unit: string
   compact?: boolean
-  title?: string
 }) {
   const res = calcPlates(total, bar, plates, load === 'bar' ? 2 : 1)
   const text = LOAD_TEXT[load]
@@ -540,9 +572,6 @@ function PlateCalc({
   if (compact) {
     return (
       <div className="platecalc compact">
-        <div className="platecalc-title">
-          {title} <strong>{total}</strong> {unit}
-        </div>
         <div className="platecalc-visual">
           <div className="barstub" />
           {res.side.map((w, i) => (
