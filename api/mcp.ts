@@ -142,10 +142,26 @@ function buildServer(origin: string): McpServer {
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID',
   'Access-Control-Expose-Headers': 'Mcp-Session-Id, Mcp-Protocol-Version',
   'Cache-Control': 'no-store',
+}
+
+// enableJsonResponse means every reply is a complete JSON body and the SSE
+// stream is never used. Requiring text/event-stream in Accept therefore only
+// turns away clients that would have worked: the transport answers them
+// "Not Acceptable: Client must accept both application/json and
+// text/event-stream" before any handler runs. Fill the header in instead.
+// Content-Length/-Encoding are dropped because text() already decoded the body.
+async function acceptJson(request: Request): Promise<Request> {
+  const accept = request.headers.get('accept') ?? ''
+  if (accept.includes('application/json') && accept.includes('text/event-stream')) return request
+  const headers = new Headers(request.headers)
+  headers.set('Accept', 'application/json, text/event-stream')
+  headers.delete('Content-Length')
+  headers.delete('Content-Encoding')
+  return new Request(request.url, { method: request.method, headers, body: await request.text() })
 }
 
 async function handle(request: Request): Promise<Response> {
@@ -154,15 +170,38 @@ async function handle(request: Request): Promise<Response> {
   const server = buildServer(new URL(request.url).origin)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)
-  const res = await transport.handleRequest(request)
+  const res = await transport.handleRequest(await acceptJson(request))
   const headers = new Headers(res.headers)
   for (const [k, v] of Object.entries(CORS)) headers.set(k, v)
   return new Response(res.body, { status: res.status, headers })
 }
 
+// GET and DELETE are the session half of Streamable HTTP, and this server is
+// stateless: it holds no session to resume or terminate and never sends a
+// server-initiated message, so a notification stream here would stay silent
+// forever. The transport opened one anyway — every GET sat with an empty
+// stream until Vercel killed the function with "Task timed out after 300
+// seconds", and the client saw its transport drop and reconnected in a loop.
+// The spec's answer for an endpoint that offers no stream is 405, which tells
+// a client once to stay on POST. (ChatGPT never opens the stream, which is
+// why only some clients looked unreliable.)
+const NO_STREAM = JSON.stringify({
+  jsonrpc: '2.0',
+  error: { code: -32000, message: 'Method Not Allowed: this server is stateless. Send JSON-RPC requests as POST.' },
+  id: null,
+})
+
+function methodNotAllowed(request?: Request): Response {
+  console.log(`mcp ${request?.method ?? 'GET'} 405 ua=${request?.headers.get('user-agent') ?? '-'}`)
+  return new Response(NO_STREAM, {
+    status: 405,
+    headers: { ...CORS, 'Content-Type': 'application/json', Allow: 'POST, OPTIONS' },
+  })
+}
+
 export const POST = handle
-export const GET = handle
-export const DELETE = handle
+export const GET = methodNotAllowed
+export const DELETE = methodNotAllowed
 
 export function OPTIONS(): Response {
   return new Response(null, { status: 204, headers: { ...CORS, 'Access-Control-Max-Age': '86400' } })

@@ -83,6 +83,37 @@ describe('MCP server', () => {
     expect(r.isError).toBe(true)
     expect(textOf(r)).toMatch(/No workout data has been synced yet/)
   })
+
+  // A silent stream that is never closed ran the function out to Vercel's 300s
+  // timeout and dropped the client's transport, so it reconnected in a loop.
+  it('turns down the notification stream rather than holding it open', async () => {
+    for (const res of [mcp.GET(), mcp.DELETE()]) {
+      expect(res.status).toBe(405)
+      expect(res.headers.get('allow')).toBe('POST, OPTIONS')
+      expect(res.headers.get('access-control-allow-methods')).toBe('POST, OPTIONS')
+      expect((await res.json()).error.code).toBe(-32000)
+    }
+  })
+
+  it('answers a client that accepts only JSON, or sends no Accept at all', async () => {
+    sync()
+    const post = (headers: Record<string, string>) =>
+      mcp.POST(
+        new Request('https://w.test/api/mcp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+        })
+      )
+    const cases: Record<string, string>[] = [{ Accept: 'application/json' }, {}]
+    for (const headers of cases) {
+      const res = await post(headers)
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.error).toBeUndefined()
+      expect(body.result.tools).toHaveLength(5)
+    }
+  })
 })
 
 describe('Custom GPT Action endpoints', () => {
