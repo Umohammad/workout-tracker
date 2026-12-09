@@ -8,19 +8,68 @@
 //   Claude:   Settings → Connectors → Add custom connector → https://<host>/api/mcp
 //   ChatGPT:  Settings → Apps & Connectors → (Developer mode) → Create → same URL
 //
-// Read-only and public, like the /progress link. Writes stay on PUT /api/progress.
+// Two ways in:
+//   /api/mcp            the open link. Read-only, and only while the owner
+//                       leaves open links on (Settings → AI access).
+//   /api/mcp/<token>    a coach link, made in the app, one per assistant. The
+//                       token in the URL is the credential, because that is the
+//                       one thing every assistant's connector form accepts. A
+//                       'plan' coach also gets the tools that queue workouts.
+//
+// A coach writes PLANS and may add exercises. No tool here writes, edits or
+// deletes a logged session: the log stays the phone's, uploaded by PUT
+// /api/progress, and this file only ever reads it.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
 import { exerciseHistoryMarkdown, freshness, reportMarkdown, stamp } from './_lib/agent.js'
-import { MAX_SESSIONS, MAX_WEEKS } from './_lib/report.js'
+import {
+  PRIVATE,
+  findCoach,
+  getPlan,
+  listOpenPlans,
+  listPastPlans,
+  listPendingExercises,
+  newId,
+  planIdFor,
+  publicReadAllowed,
+  savePendingExercise,
+  savePlan,
+  withPending,
+} from './_lib/coach.js'
+import {
+  EXERCISE_TYPES,
+  LIMITS,
+  MUSCLE_GROUP_NAMES,
+  buildItems,
+  dateProblem,
+  isOpen,
+  planMarkdown,
+  similarExercises,
+  type CoachInfo,
+  type PlannedWorkout,
+} from './_lib/plans.js'
+import { MAX_SESSIONS, MAX_WEEKS, sidesFor } from './_lib/report.js'
 import { NO_STORAGE, NOT_SYNCED, NOT_SYNCED_FIX, readStored, type Stored } from './_lib/store.js'
+import type { Exercise } from '../src/types.js'
 
-const INSTRUCTIONS =
+const READING =
   "Live access to the owner's personal strength-training log, synced from their workout tracker app. " +
   'Call get_progress_report whenever the user asks about their training, and call it again for every new question: ' +
   'the data changes as they train, so never answer from an earlier result in the conversation. ' +
-  'Use get_exercise_history for one lift in depth, get_raw_export for everything. All tools are read-only.'
+  'Use get_exercise_history for one lift in depth, get_raw_export for everything.'
+
+const INSTRUCTIONS = READING + ' All tools are read-only.'
+
+const COACHING =
+  READING +
+  ' You are connected as a coach and can also queue future workouts onto the owner\'s phone. ' +
+  'Call list_exercises for the exercise ids, then create_planned_workout with a target weight, sets and reps for each exercise; ' +
+  'base targets on what the log shows they actually lifted. The workout appears in their app, and they start it there. ' +
+  'Use list_planned_workouts to see what is already queued before adding more, update_planned_workout or cancel_planned_workout ' +
+  'to change one that has not been started, and add_exercise only for an exercise the library truly lacks. ' +
+  'You cannot change or delete anything already logged: history belongs to the owner. ' +
+  'Queue a workout when the user asks for one or agrees to one; do not queue workouts unprompted.'
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }], ...(isError ? { isError } : {}) })
 
@@ -38,8 +87,50 @@ async function withData<T>(tool: string, fn: (stored: Stored) => T): Promise<T |
   return fn(stored)
 }
 
-function buildServer(origin: string): McpServer {
-  const server = new McpServer({ name: 'workout-tracker', version: '1.0.0' }, { instructions: INSTRUCTIONS })
+type ToolResult = ReturnType<typeof text>
+
+// Coach storage sits in the same Blob store as the log; say so plainly if it is down.
+async function guarded(tool: string, fn: () => Promise<ToolResult>): Promise<ToolResult> {
+  console.log(`mcp tool ${tool}`)
+  try {
+    return await fn()
+  } catch (err) {
+    console.error('coach storage failed', err)
+    return text(NO_STORAGE, true)
+  }
+}
+
+const notSynced = () => text(`${NOT_SYNCED} ${NOT_SYNCED_FIX}`, true)
+
+// The phone's library plus anything a coach added that it has not taken in yet.
+async function loadLibrary(): Promise<{ exercises: Exercise[]; onPhone: Set<string>; unit: string } | null> {
+  const stored = await readStored()
+  if (!stored) return null
+  const pending = await listPendingExercises()
+  return {
+    exercises: withPending(stored.data.exercises, pending),
+    onPhone: new Set(stored.data.exercises.map(e => e.id)),
+    unit: stored.data.settings?.unit ?? 'lb',
+  }
+}
+
+const WEIGHT_HELP =
+  "Target weight in the owner's unit, read the way the app reads it for that exercise: barbell, EZ bar and landmine = total load " +
+  'including the bar; an exercise marked "one side" = the load on ONE side; calisthenics = weight added to bodyweight (0 = bodyweight only).'
+
+const exerciseInput = z.object({
+  exercise: z.string().min(1).describe('Exercise id from list_exercises, or its exact name'),
+  weight: z.number().min(0).max(LIMITS.weight).optional().describe(WEIGHT_HELP + ' Defaults to 0.'),
+  sets: z.number().int().min(1).max(LIMITS.sets).optional().describe("Target sets (rounds, for an interval exercise). Defaults to the exercise's own goal."),
+  reps: z.number().int().min(1).max(LIMITS.reps).optional().describe("Target reps per set. Defaults to the exercise's own goal. Ignored for interval exercises."),
+  note: z.string().max(LIMITS.itemNoteLength).optional().describe('A short cue shown under this exercise during the workout, e.g. "pause at the bottom"'),
+  active_seconds: z.number().int().min(1).max(LIMITS.seconds).optional().describe('Interval exercises only: seconds of work per round'),
+  rest_seconds: z.number().int().min(0).max(LIMITS.seconds).optional().describe('Interval exercises only: seconds of rest per round'),
+})
+
+function buildServer(origin: string, coach: CoachInfo | null): McpServer {
+  const canPlan = coach?.scope === 'plan'
+  const server = new McpServer({ name: 'workout-tracker', version: '1.1.0' }, { instructions: canPlan ? COACHING : INSTRUCTIONS })
   const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 
   server.registerTool(
@@ -137,6 +228,268 @@ function buildServer(origin: string): McpServer {
       })
   )
 
+  // ---------- the library and the queue: readable by anyone who can read the log ----------
+
+  server.registerTool(
+    'list_exercises',
+    {
+      title: 'List the exercise library',
+      description:
+        "Every exercise in the owner's library with its id, equipment type, muscle group, usual goal and how its weight is read. " +
+        'Call this before planning a workout: planned workouts refer to exercises by these ids.',
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    async () =>
+      guarded('list_exercises', async () => {
+        const lib = await loadLibrary()
+        if (!lib) return notSynced()
+        return text(
+          JSON.stringify({
+            unit: lib.unit,
+            exercises: lib.exercises.map(e => ({
+              id: e.id,
+              name: e.name,
+              type: e.type,
+              muscleGroup: e.muscleGroup,
+              goal: e.goal.kind === 'interval' ? `${e.goal.intervals} rounds, ${e.goal.activeSec}s on / ${e.goal.restSec}s off` : `${e.goal.sets}×${e.goal.reps}`,
+              weightIs: e.type === 'calisthenics' ? 'added to bodyweight' : sidesFor(e) === 2 ? 'one side' : 'total',
+              ...(lib.onPhone.has(e.id) ? {} : { addedByCoach: 'not on the phone yet; it arrives the next time the app opens' }),
+            })),
+          })
+        )
+      })
+  )
+
+  server.registerTool(
+    'list_planned_workouts',
+    {
+      title: 'List planned workouts',
+      description:
+        "The workouts queued for the owner: what is waiting on their phone and what they have started. Each has an id, the date it is meant for, " +
+        'its exercises with target weight, sets and reps, and which coach queued it. Pass include_past to also see recent finished, cancelled and dismissed ones.',
+      inputSchema: {
+        include_past: z.boolean().optional().describe('Also list recently completed, cancelled and dismissed plans (default false)'),
+      },
+      annotations: readOnly,
+    },
+    async ({ include_past }) =>
+      guarded('list_planned_workouts', async () => {
+        const unit = (await readStored())?.data.settings?.unit ?? 'lb'
+        const open = await listOpenPlans()
+        const past = include_past ? await listPastPlans() : []
+        const section = (title: string, plans: PlannedWorkout[], none: string) =>
+          `## ${title}\n\n${plans.length ? plans.map(p => planMarkdown(p, unit)).join('\n\n') : none}`
+        return text(
+          [section('Queued and in progress', open, 'Nothing is queued.'), ...(include_past ? [section('Recent past plans', past, 'None yet.')] : [])].join('\n\n')
+        )
+      })
+  )
+
+  if (!coach || !canPlan) return server
+
+  // ---------- writes: a coach link with the 'plan' scope only ----------
+  // Everything below creates or changes a PLAN, or adds an exercise. There is
+  // deliberately no tool that takes a session id.
+
+  const writes = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+
+  server.registerTool(
+    'create_planned_workout',
+    {
+      title: 'Queue a workout',
+      description:
+        "Queue a future workout onto the owner's phone: a name, an optional date, and the exercises in order, each with a target weight, sets and reps. " +
+        'It shows up in their app under "From your coach"; when they tap Start it becomes a normal session with these targets filled in. ' +
+        'Call list_exercises first for the ids. Sending the same workout twice does not create a duplicate. ' +
+        WEIGHT_HELP,
+      inputSchema: {
+        name: z.string().min(1).max(LIMITS.nameLength).describe('What the workout is called on the phone, e.g. "Leg Day — heavy squats"'),
+        date: z.string().optional().describe('The day it is meant for, YYYY-MM-DD, today or later. Omit for "next time they train".'),
+        notes: z.string().max(LIMITS.notesLength).optional().describe('A message for the whole workout, shown at the top when they start it'),
+        exercises: z.array(exerciseInput).min(1).max(LIMITS.items).describe('The exercises, in the order to do them'),
+        idempotency_key: z.string().max(100).optional().describe('Optional. Reuse the same key when retrying a call so it cannot queue twice.'),
+      },
+      annotations: writes,
+    },
+    async ({ name, date, notes, exercises, idempotency_key }) =>
+      guarded('create_planned_workout', async () => {
+        const lib = await loadLibrary()
+        if (!lib) return notSynced()
+        const built = buildItems(lib.exercises, exercises)
+        if ('error' in built) return text(built.error, true)
+        const problem = date ? dateProblem(date) : null
+        if (problem) return text(problem, true)
+
+        const fingerprint = idempotency_key ?? JSON.stringify([name.trim(), date ?? null, notes?.trim() ?? '', built.items])
+        let id = planIdFor(coach.id, fingerprint)
+        const existing = await getPlan(id)
+        if (existing && isOpen(existing)) {
+          return text(`This workout is already queued; no duplicate was created.\n\n${planMarkdown(existing, lib.unit)}`)
+        }
+        // The same workout again after the last one was done or withdrawn is a new plan.
+        if (existing) id = planIdFor(coach.id, fingerprint + existing.updatedAt)
+
+        const queued = (await listOpenPlans()).filter(p => p.status === 'planned').length
+        if (queued >= LIMITS.queuedPlans) {
+          return text(`There are already ${queued} workouts queued and not started. Cancel or wait for some before queueing more.`, true)
+        }
+        const now = new Date().toISOString()
+        const plan: PlannedWorkout = {
+          id,
+          name: name.trim(),
+          date: date ?? null,
+          notes: notes?.trim() ?? '',
+          items: built.items,
+          status: 'planned',
+          coachId: coach.id,
+          coachName: coach.name,
+          createdAt: now,
+          updatedAt: now,
+        }
+        await savePlan(plan)
+        console.log(`coach ${coach.name} queued plan ${id} items=${plan.items.length} date=${plan.date ?? '-'}`)
+        return text(`Queued. It will be on the owner's phone the next time they open the app.\n\n${planMarkdown(plan, lib.unit)}`)
+      })
+  )
+
+  server.registerTool(
+    'update_planned_workout',
+    {
+      title: 'Change a queued workout',
+      description:
+        'Change a planned workout that has not been started: its name, date, notes, or its whole exercise list. ' +
+        'Only fields you pass change. Passing exercises replaces the full list. A workout the owner has already started cannot be changed.',
+      inputSchema: {
+        id: z.string().describe('The plan id from list_planned_workouts or create_planned_workout'),
+        name: z.string().min(1).max(LIMITS.nameLength).optional(),
+        date: z.string().optional().describe('YYYY-MM-DD, or an empty string to remove the date'),
+        notes: z.string().max(LIMITS.notesLength).optional(),
+        exercises: z.array(exerciseInput).min(1).max(LIMITS.items).optional().describe('Replaces the whole exercise list'),
+      },
+      annotations: writes,
+    },
+    async ({ id, name, date, notes, exercises }) =>
+      guarded('update_planned_workout', async () => {
+        const lib = await loadLibrary()
+        if (!lib) return notSynced()
+        const plan = await getPlan(id)
+        if (!plan) return text(`No planned workout with id "${id}". Call list_planned_workouts for the ids.`, true)
+        if (plan.status !== 'planned') {
+          return text(`That workout is ${plan.status}, so it can no longer be changed. Queue a new one instead.\n\n${planMarkdown(plan, lib.unit)}`, true)
+        }
+        let items = plan.items
+        if (exercises) {
+          const built = buildItems(lib.exercises, exercises)
+          if ('error' in built) return text(built.error, true)
+          items = built.items
+        }
+        const problem = date ? dateProblem(date) : null
+        if (problem) return text(problem, true)
+        const next: PlannedWorkout = {
+          ...plan,
+          name: name?.trim() ?? plan.name,
+          date: date === undefined ? plan.date : date === '' ? null : date,
+          notes: notes === undefined ? plan.notes : notes.trim(),
+          items,
+          updatedAt: new Date().toISOString(),
+          updatedBy: coach.name,
+        }
+        await savePlan(next)
+        console.log(`coach ${coach.name} updated plan ${id}`)
+        return text(`Updated.\n\n${planMarkdown(next, lib.unit)}`)
+      })
+  )
+
+  server.registerTool(
+    'cancel_planned_workout',
+    {
+      title: 'Cancel a queued workout',
+      description:
+        "Withdraw a planned workout that has not been started, so it leaves the owner's queue. " +
+        'This only ever removes a plan. It cannot touch a workout that was started or anything in the logged history.',
+      inputSchema: { id: z.string().describe('The plan id from list_planned_workouts') },
+      annotations: { ...writes, destructiveHint: true },
+    },
+    async ({ id }) =>
+      guarded('cancel_planned_workout', async () => {
+        const unit = (await readStored())?.data.settings?.unit ?? 'lb'
+        const plan = await getPlan(id)
+        if (!plan) return text(`No planned workout with id "${id}". Call list_planned_workouts for the ids.`, true)
+        if (plan.status === 'cancelled') return text(`Already cancelled.\n\n${planMarkdown(plan, unit)}`)
+        if (plan.status !== 'planned') {
+          return text(`That workout is ${plan.status}; only a workout that has not been started can be cancelled.\n\n${planMarkdown(plan, unit)}`, true)
+        }
+        const next: PlannedWorkout = { ...plan, status: 'cancelled', updatedAt: new Date().toISOString(), updatedBy: coach.name }
+        await savePlan(next)
+        console.log(`coach ${coach.name} cancelled plan ${id}`)
+        return text(`Cancelled. It is no longer in the owner's queue.\n\n${planMarkdown(next, unit)}`)
+      })
+  )
+
+  server.registerTool(
+    'add_exercise',
+    {
+      title: 'Add an exercise to the library',
+      description:
+        "Add a new exercise to the owner's library so it can be used in planned workouts. Only for an exercise the library truly lacks: " +
+        'check list_exercises first. If one with the same name exists, that one is returned and nothing is added. ' +
+        'This can only add; it cannot rename, change or remove an existing exercise.',
+      inputSchema: {
+        name: z.string().min(2).max(60).describe('Exercise name as it should appear in the app, e.g. "Bulgarian Split Squat"'),
+        type: z.enum(EXERCISE_TYPES).describe('Equipment. It decides how weight is read and which plate calculator shows.'),
+        muscle_group: z.enum(MUSCLE_GROUP_NAMES).describe('Primary muscle group'),
+        sets: z.number().int().min(1).max(LIMITS.sets).optional().describe('Usual sets (default 3)'),
+        reps: z.number().int().min(1).max(LIMITS.reps).optional().describe('Usual reps per set (default 10)'),
+        per_side: z.boolean().optional().describe('True if the logged weight is ONE side (each dumbbell, single-arm cable or landmine work). Dumbbells default to true.'),
+        interval: z
+          .object({
+            active_seconds: z.number().int().min(1).max(LIMITS.seconds),
+            rest_seconds: z.number().int().min(0).max(LIMITS.seconds),
+            rounds: z.number().int().min(1).max(LIMITS.sets),
+          })
+          .optional()
+          .describe('Give this instead of sets/reps for a timed exercise, e.g. planks or carries'),
+        allow_similar: z.boolean().optional().describe('Set true to add it even though a similarly named exercise exists'),
+      },
+      annotations: writes,
+    },
+    async ({ name, type, muscle_group, sets, reps, per_side, interval, allow_similar }) =>
+      guarded('add_exercise', async () => {
+        const lib = await loadLibrary()
+        if (!lib) return notSynced()
+        const { same, similar } = similarExercises(lib.exercises, name)
+        if (same) return text(`"${same.name}" is already in the library (id ${same.id}). Nothing was added; use that id.`)
+        if (similar.length && !allow_similar) {
+          return text(
+            `Similar exercises already exist: ${similar.map(e => `${e.name} (id ${e.id})`).join(', ')}. ` +
+              'Use one of those, or call again with allow_similar: true if this really is a different exercise.',
+            true
+          )
+        }
+        const pending = lib.exercises.filter(e => !lib.onPhone.has(e.id)).length
+        if (pending >= LIMITS.pendingExercises) {
+          return text(`${pending} added exercises are still waiting for the phone to pick them up. Try again after the owner opens the app.`, true)
+        }
+        const exercise: Exercise = {
+          id: newId('c'),
+          name: name.trim(),
+          type,
+          muscleGroup: muscle_group,
+          goal: interval
+            ? { kind: 'interval', activeSec: interval.active_seconds, restSec: interval.rest_seconds, intervals: interval.rounds }
+            : { kind: 'setsreps', sets: sets ?? 3, reps: reps ?? 10 },
+          ...(per_side !== undefined && (type === 'dumbbell' || type === 'cable' || type === 'landmine') ? { perSide: per_side } : {}),
+        }
+        await savePendingExercise({ exercise, coachId: coach.id, coachName: coach.name, createdAt: new Date().toISOString() })
+        console.log(`coach ${coach.name} added exercise ${exercise.id} "${exercise.name}"`)
+        return text(
+          `Added "${exercise.name}" (id ${exercise.id}, ${type}, ${muscle_group}). You can use it in a planned workout now; ` +
+            "it appears in the owner's library the next time they open the app."
+        )
+      })
+  )
+
   return server
 }
 
@@ -164,10 +517,47 @@ async function acceptJson(request: Request): Promise<Request> {
   return new Request(request.url, { method: request.method, headers, body: await request.text() })
 }
 
+// The coach token, from the rewrite's ?coach= or straight from the path in
+// case the platform hands the function the original URL.
+function tokenOf(url: URL): string | null {
+  const q = url.searchParams.get('coach')
+  if (q !== null) return q
+  const m = /^\/api\/mcp\/([^/]+)\/?$/.exec(url.pathname)
+  return m ? decodeURIComponent(m[1]) : null
+}
+
+// 403, not 401: a 401 sends a connector looking for an OAuth server that does
+// not exist. Nothing the client can do on its own fixes a bad or missing link.
+const refuse = (status: number, message: string) =>
+  new Response(JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message }, id: null }), {
+    status,
+    headers: { ...CORS, 'Content-Type': 'application/json' },
+  })
+
 async function handle(request: Request): Promise<Response> {
-  console.log(`mcp ${request.method} ua=${request.headers.get('user-agent') ?? '-'}`)
+  const url = new URL(request.url)
+  const ua = request.headers.get('user-agent') ?? '-'
+  const token = tokenOf(url)
+  let coach: CoachInfo | null = null
+  try {
+    if (token !== null) {
+      coach = await findCoach(token)
+      if (!coach) {
+        console.log(`mcp ${request.method} refused: unknown coach link ua=${ua}`)
+        return refuse(403, 'This coach link is not valid. It may have been revoked. Ask the owner for a new one (app → Settings → AI access → Coaches).')
+      }
+    } else if (!(await publicReadAllowed())) {
+      console.log(`mcp ${request.method} refused: open links are off ua=${ua}`)
+      return refuse(403, PRIVATE)
+    }
+  } catch (err) {
+    console.error('coach lookup failed', err)
+    return refuse(503, NO_STORAGE)
+  }
+  // Never the token: only who it belongs to.
+  console.log(`mcp ${request.method} as=${coach ? `${coach.name}/${coach.scope}` : 'open'} ua=${ua}`)
   // Stateless: a fresh server per request, so any instance can answer any call.
-  const server = buildServer(new URL(request.url).origin)
+  const server = buildServer(url.origin, coach)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)
   const res = await transport.handleRequest(await acceptJson(request))

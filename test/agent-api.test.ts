@@ -39,7 +39,15 @@ describe('MCP server', () => {
   it('lists read-only tools, including the search/fetch pair ChatGPT expects', async () => {
     const c = await connect()
     const { tools } = await c.listTools()
-    expect(tools.map(t => t.name).sort()).toEqual(['fetch', 'get_exercise_history', 'get_progress_report', 'get_raw_export', 'search'])
+    expect(tools.map(t => t.name).sort()).toEqual([
+      'fetch',
+      'get_exercise_history',
+      'get_progress_report',
+      'get_raw_export',
+      'list_exercises',
+      'list_planned_workouts',
+      'search',
+    ])
     expect(tools.every(t => t.annotations?.readOnlyHint)).toBe(true)
     expect(c.getInstructions()).toMatch(/never answer from an earlier result/)
   })
@@ -111,7 +119,7 @@ describe('MCP server', () => {
       expect(res.status).toBe(200)
       const body = await res.json()
       expect(body.error).toBeUndefined()
-      expect(body.result.tools).toHaveLength(5)
+      expect(body.result.tools).toHaveLength(7)
     }
   })
 })

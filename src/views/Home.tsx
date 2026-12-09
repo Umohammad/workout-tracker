@@ -1,7 +1,20 @@
+import { useEffect } from 'react'
 import { useStore } from '../store'
 import { useNav } from '../nav'
 import { createEmptySession, createSession, formatDate } from '../sessions'
-import { Workout, pinnedFirst, uid } from '../types'
+import { Workout, pinnedFirst, todayStr, uid } from '../types'
+import { dismissPlan, refreshCoach, startPlan, useCoachState } from '../coach'
+import { itemTarget, type PlannedWorkout } from '../../api/_lib/plans.js'
+
+// "Today", "Tomorrow", or the date; an undated plan is for whenever you next train.
+function planWhen(date: string | null, today: string): string {
+  if (!date) return 'Next workout'
+  if (date === today) return 'Today'
+  const days = Math.round((Date.parse(date + 'T12:00:00') - Date.parse(today + 'T12:00:00')) / 86400000)
+  if (days === 1) return 'Tomorrow'
+  if (days === -1) return 'Yesterday'
+  return formatDate(date)
+}
 
 export default function Home() {
   const { data, update } = useStore()
@@ -39,6 +52,22 @@ export default function Home() {
     go({ name: 'session', sessionId: session.id })
   }
 
+  // Workouts a coach queued. One that has been started shows as the session it
+  // became, in the resume cards above, so only the waiting ones are listed.
+  const coach = useCoachState()
+  const today = todayStr()
+  const queued = coach.plans.filter(p => p.status === 'planned')
+  useEffect(() => void refreshCoach(), [])
+
+  const startQueued = (p: PlannedWorkout) => {
+    const sessionId = startPlan(p)
+    if (sessionId) go({ name: 'session', sessionId })
+  }
+
+  const skipQueued = (p: PlannedWorkout) => {
+    if (window.confirm(`Remove "${p.name}" from your queue? ${p.coachName} will see that you skipped it.`)) dismissPlan(p)
+  }
+
   const togglePin = (id: string) =>
     update(d => ({
       ...d,
@@ -61,6 +90,36 @@ export default function Home() {
           <span className="resumebadge">▶ Resume</span>
         </button>
       ))}
+
+      {queued.length > 0 && (
+        <>
+          <h2 className="sectionhead">From your coach</h2>
+          {queued.map(p => (
+            <div key={p.id} className="card plancard">
+              <div className="plancard-head">
+                <div>
+                  <strong>{p.name}</strong>
+                  <div className="sub">
+                    <span className={'planwhen' + (p.date && p.date < today ? ' late' : '')}>{planWhen(p.date, today)}</span> · {p.coachName}
+                  </div>
+                </div>
+                <button className="startbtn" onClick={() => startQueued(p)}>Start</button>
+              </div>
+              {p.notes && <p className="plannote">{p.notes}</p>}
+              <ul className="planitems">
+                {p.items.map((item, i) => (
+                  <li key={i}>
+                    <span>{item.name}</span>
+                    <span className="plantarget">{itemTarget(item, data.settings.unit)}</span>
+                    {item.note && <span className="planitemnote">{item.note}</span>}
+                  </li>
+                ))}
+              </ul>
+              <button className="linkbtn planskip" onClick={() => skipQueued(p)}>Remove from queue</button>
+            </div>
+          ))}
+        </>
+      )}
 
       <button className="freeformbtn" onClick={startFreeform}>▶ Start Empty Workout</button>
 

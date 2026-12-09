@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/mcp/:coach",
+      "destination": "/api/mcp?coach=:coach"
+    },
+    {
       "source": "/openapi.json",
       "destination": "/api/report?view=openapi"
     },

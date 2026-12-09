@@ -5,6 +5,7 @@ import { NavCtx, View } from './nav'
 import { TimerBar, TimerCtx, useTimerState } from './timer'
 import UpdatePrompt from './update'
 import { installSyncTriggers, pushNow, scheduleSync } from './sync'
+import { installCoachTriggers } from './coach'
 import Home from './views/Home'
 import SessionView from './views/SessionView'
 import WorkoutEditor from './views/WorkoutEditor'
@@ -36,6 +37,9 @@ export default function App() {
     launched.current = true
   }, [data])
   useEffect(() => installSyncTriggers(() => dataRef.current), [])
+  // Workouts a coach queued: fetched on launch and whenever the app comes back
+  // to the front (also a no-op until sync is on).
+  useEffect(() => installCoachTriggers(() => dataRef.current, update), [])
   const timerApi = useTimerState()
 
   let content

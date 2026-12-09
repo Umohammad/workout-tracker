@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createCoachLink, refreshCoach, revokeCoachLink, setOpenLinks, useCoachState } from '../coach'
+import type { CoachInfo, CoachScope } from '../../api/_lib/plans.js'
 import { useStore } from '../store'
 import { AppData, Settings, todayStr } from '../types'
 import { defaultSettings, demoData, seedData } from '../seed'
@@ -218,8 +220,9 @@ function AiAccess({ data }: { data: AppData }) {
       <div className="card formcard">
         <p className="sub">
           Keeps a copy of your log on this app's server so any AI assistant (ChatGPT, Gemini, Claude) can read it
-          from one link and answer “how's my progress?”. <strong>Anyone with the link can read it</strong> — it
-          holds your workouts and settings, nothing else. Only this phone can change it.
+          from one link and answer “how's my progress?”. <strong>Anyone with the link can read it</strong>, unless
+          you turn off open links under Coaches below. It holds your workouts and settings, nothing else. Only this
+          phone can change your log.
         </p>
         <button className="bigbtn" onClick={copyReport}>📋 Copy report for AI</button>
         <p className="sub">
@@ -299,6 +302,112 @@ function AiAccess({ data }: { data: AppData }) {
             </button>
           </>
         )}
+      </div>
+      {sync.key && <Coaches />}
+    </>
+  )
+}
+
+// Coach links: one private connector URL per AI assistant, made and revoked
+// here. The URL is the credential, so it is shown once, when it is made.
+function Coaches() {
+  const coach = useCoachState()
+  const [name, setName] = useState('')
+  const [scope, setScope] = useState<CoachScope>('plan')
+  const [made, setMade] = useState<{ name: string; url: string } | null>(null)
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => void refreshCoach({ force: true }), [])
+
+  const run = async (fn: () => Promise<void>) => {
+    setWorking(true)
+    setError(null)
+    try {
+      await fn()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reach the server.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const create = () =>
+    run(async () => {
+      const url = await createCoachLink(name.trim(), scope)
+      setMade({ name: name.trim(), url })
+      setName('')
+    })
+
+  const revoke = (c: CoachInfo) => {
+    if (window.confirm(`Revoke ${c.name}'s link? That assistant loses access at once. Workouts it already queued stay in your queue.`)) {
+      void run(() => revokeCoachLink(c.id))
+    }
+  }
+
+  const toggleOpen = () => {
+    const turnOff = coach.publicRead
+    if (
+      turnOff &&
+      !window.confirm(
+        'Turn off open links? The connector URL without a coach link, the progress link and the Custom GPT action will all be refused. Coach links keep working.'
+      )
+    ) {
+      return
+    }
+    void run(() => setOpenLinks(!turnOff))
+  }
+
+  return (
+    <>
+      <h2 className="sectionhead">Coaches</h2>
+      <div className="card formcard">
+        <p className="sub">
+          A coach is an AI assistant with its own private link. It can read your log and, if you allow it, queue
+          workouts that appear on your Train screen with the targets filled in. <strong>A coach can never change or
+          delete anything you have logged.</strong>
+        </p>
+        {coach.coaches.map(c => (
+          <div key={c.id} className="coachrow">
+            <div>
+              <strong>{c.name}</strong>
+              <div className="sub">
+                {c.scope === 'plan' ? 'Reads your log · queues workouts' : 'Reads your log'} · added {new Date(c.createdAt).toLocaleDateString()}
+              </div>
+            </div>
+            <button className="linkbtn danger" onClick={() => revoke(c)} disabled={working}>Revoke</button>
+          </div>
+        ))}
+        {made && (
+          <div className="coachmade">
+            <strong>{made.name} is ready</strong>
+            <p className="sub">
+              Add this as a custom connector in that assistant (no authentication). Copy it now: it is not shown again.
+              Treat it like a password — anyone holding it has this coach's access.
+            </p>
+            <code>{made.url}</code>
+            <button className="bigbtn" onClick={() => void copy(made.url, 'Coach link')}>🔌 Copy coach link</button>
+            <button className="linkbtn" onClick={() => setMade(null)}>Done</button>
+          </div>
+        )}
+        <label className="fieldlabel">Add a coach</label>
+        <input value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Name it after the assistant, e.g. ChatGPT coach" />
+        <div className="choicegrid two">
+          <button className={'choice' + (scope === 'plan' ? ' active' : '')} onClick={() => setScope('plan')}>Can queue workouts</button>
+          <button className={'choice' + (scope === 'read' ? ' active' : '')} onClick={() => setScope('read')}>Read only</button>
+        </div>
+        <button className="bigbtn" onClick={() => void create()} disabled={working || !name.trim()}>
+          {working ? 'Working…' : 'Create coach link'}
+        </button>
+        {(error || coach.error) && <p className="sub">⚠ {error || coach.error}</p>}
+        <label className="fieldlabel">Open links</label>
+        <p className="sub">
+          {coach.publicRead
+            ? 'On: the connector URL, progress link and Custom GPT action above work for anyone who has them, read-only. Once your assistants use coach links, turn this off to make your log private.'
+            : 'Off: your log is private. Only coach links can read it; the URLs in AI access above are refused.'}
+        </p>
+        <button className="linkbtn" onClick={toggleOpen} disabled={working}>
+          {coach.publicRead ? 'Turn off open links' : 'Turn open links back on'}
+        </button>
       </div>
     </>
   )

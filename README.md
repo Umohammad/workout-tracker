@@ -14,7 +14,8 @@ A personal strength-training PWA. Local-first: **all data lives in your browser'
 - Progress → **By exercise**: top weight, estimated 1RM (Epley), volume, PR markers
 - History: month-grouped past sessions, editable in place
 - JSON export/import for backup and migration
-- **AI access**: copy a progress report to paste into any AI chat, or share one public, read-only link that assistants can open to answer “how's my progress?”
+- **AI access**: copy a progress report to paste into any AI chat, or share one read-only link that assistants can open to answer “how's my progress?”
+- **Coaches**: give an AI assistant its own private link and it can queue future workouts onto your phone, with target weight, sets and reps filled in. A coach can never change or delete anything you have logged
 
 ## Install on your phone
 
@@ -130,6 +131,35 @@ A link depends on the assistant's web browsing, and that is a crawler/cache pipe
 
 **ChatGPT Custom GPT Action**: create a GPT → Configure → **Actions** → **Import from URL** → `https://<your-deployment>/openapi.json`, with authentication **None**. The Action calls `/api/report`, `/api/report/exercise?name=` and `/api/report/export`. These return plain JSON, `no-store`, never redirected, read fresh on every call.
 
+### Coaches: let an assistant queue your next workout
+
+A coach is an AI assistant with **its own private connector URL**, made in **Settings → AI access → Coaches**. It looks like `https://<your-deployment>/api/mcp/wt_…`; the last part is the credential, shown once when you create it. Add it to the assistant exactly like the connector above (still "no authentication": the secret is in the URL, because that is the one thing every assistant's connector form accepts). Make one per assistant, so each can be revoked on its own.
+
+A coach is either **read only** or **can queue workouts**. One that can queue gets four more tools:
+
+| Tool | Does |
+|---|---|
+| `list_exercises` | The library with ids (all connections have this) |
+| `list_planned_workouts` | What is queued or in progress; `include_past` adds finished, cancelled and dismissed ones (all connections) |
+| `create_planned_workout` | Queues a workout: name, optional date, and exercises with target weight, sets, reps and an optional cue. Sending the same one twice does not duplicate it |
+| `update_planned_workout` | Changes a queued workout that has not been started |
+| `cancel_planned_workout` | Withdraws a queued workout that has not been started |
+| `add_exercise` | Adds an exercise the library lacks. It can only add: never rename, change or remove one |
+
+Queued workouts appear on the Train screen under **From your coach**. Tap **Start** and one becomes an ordinary session with the coach's targets and notes filled in; change anything you like as you go. The queue is cached on the phone, so it is there in a gym with no signal. The app fetches it on launch and whenever it comes back to the front (nothing can push into a phone; it pulls).
+
+**What a coach cannot do.** Who may write what is fixed by where things are stored, not by a rule a tool could forget:
+
+| | Phone (sync key) | Coach link |
+|---|---|---|
+| Workout log (`progress/latest.json`) | writes | reads only |
+| Planned workouts (`coach/plans/`) | reports started / done / dismissed | writes the content |
+| Exercise library | writes | may add; the phone takes the addition in |
+
+No tool takes a session, and no code on the coach side writes the log. `test/coach.test.ts` runs every coach tool and every phone-side coach action, including hostile arguments aimed at the log, and checks the log is byte-for-byte unchanged and that no write landed outside `coach/`.
+
+**Making the log private.** Under Coaches, **Turn off open links** makes `/api/mcp` (without a coach link), `/progress`, `/live/…`, `/api/progress` and `/api/report` answer 403. Coach links keep working. Open links stay **on** until you turn them off, so nothing that already works breaks. Revoking a coach stops its link at once; workouts it already queued stay.
+
 Every answer says **Last phone sync** (when the phone uploaded) and **Served** (now). "Live" means live as of the phone's last upload. The app uploads on launch, about 15 seconds after you stop tapping, and when you leave the app.
 
 ### 2. Copy and paste, and 3. a link
@@ -162,7 +192,7 @@ Assistants that browse (ChatGPT, Claude) can open that link themselves. Some won
 | `GET /api/progress?view=export` | The raw backup file, identical to Settings → Export backup. |
 | `PUT /api/progress` | Used by the app. Needs `Authorization: Bearer <sync key>`. |
 
-**Reads are public by design**: anyone with the URL can read your workouts and settings. There are no names, emails or other personal details in the data. Responses send `X-Robots-Tag: noindex`, so search engines won't index them. **Writes need the sync key.** When you tap **Turn on sync**, the phone generates a random key. The first key that syncs claims the link, and the server keeps only its hash. After that, nobody else can overwrite your data.
+**Reads are open by default**: anyone with the URL can read your workouts and settings, until you turn off open links (Settings → AI access → Coaches) and give each assistant a coach link instead. There are no names, emails or other personal details in the data. Responses send `X-Robots-Tag: noindex`, so search engines won't index them. **Writes need the sync key.** When you tap **Turn on sync**, the phone generates a random key. The first key that syncs claims the link, and the server keeps only its hash. After that, nobody else can overwrite your data.
 
 **One-time server setup (Vercel):** go to **Storage → Create → Blob**, choose **Private**, connect it to this project, and redeploy. That's all. It sets `BLOB_READ_WRITE_TOKEN`.
 
@@ -193,4 +223,4 @@ Your deployment is fully independent — your data, your URL, your edits. Pull u
 
 ## Stack
 
-React 18 + TypeScript + Vite + [vite-plugin-pwa](https://vite-pwa-org.netlify.app/). No analytics. The one Vercel function (`api/progress.ts`) stores the synced copy in [Vercel Blob](https://vercel.com/docs/vercel-blob).
+React 18 + TypeScript + Vite + [vite-plugin-pwa](https://vite-pwa-org.netlify.app/). No analytics. The Vercel functions (`api/progress.ts` for sync and the report, `api/mcp.ts` for assistants, `api/report.ts` for Custom GPT Actions, `api/coach.ts` for the phone's coach inbox) keep everything in one private [Vercel Blob](https://vercel.com/docs/vercel-blob) store: the synced log in one file, and one small file per coach link, planned workout and coach-added exercise under `coach/`.

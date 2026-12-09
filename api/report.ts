@@ -8,6 +8,7 @@
 import { exerciseHistory, freshness, report } from './_lib/agent.js'
 import { MAX_SESSIONS, MAX_WEEKS } from './_lib/report.js'
 import { NO_STORAGE, NOT_SYNCED, NOT_SYNCED_FIX, readStored, type Stored } from './_lib/store.js'
+import { PRIVATE, publicReadAllowed } from './_lib/coach.js'
 
 const HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -88,6 +89,8 @@ export async function GET(request: Request): Promise<Response> {
 
   let stored: Stored | null
   try {
+    // The owner can turn open links off (Settings → AI access); coach links keep working.
+    if (!(await publicReadAllowed())) return json({ error: PRIVATE }, 403)
     stored = await readStored()
   } catch (err) {
     console.error('blob read failed', err)

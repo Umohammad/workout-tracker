@@ -116,7 +116,14 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
 
       {!editingPast && <TimerPresets />}
 
-      {isFreeform && !editingPast && (
+      {session.coachName && (session.coachNote || !editingPast) && (
+        <div className="card coachcard">
+          <span className="coachtag">From {session.coachName}</span>
+          {session.coachNote ? <p>{session.coachNote}</p> : <p className="sub">Targets below were set by your coach. Change anything you need to.</p>}
+        </div>
+      )}
+
+      {isFreeform && !session.planId && !editingPast && (
         <div className="card formcard">
           <label className="fieldlabel">Session name</label>
           <input
@@ -333,9 +340,11 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
         )}
       </div>
 
+      {entry.coachNote && <div className="coachcue">💬 {entry.coachNote}</div>}
+
       {last && (
         <div className="lastlog">
-          Last: {setsSummary(last, w => (w > 0 ? `${w} ${s.unit}${perSide ? '/side' : ''}` : ''))}{' '}
+          Last:{setsSummary(last, w => (w > 0 ? `${w} ${s.unit}${perSide ? '/side' : ''}` : ''))}{' '}
           <span className="sub">({formatDate(last.date)})</span>
         </div>
       )}

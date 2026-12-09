@@ -131,6 +131,8 @@ export interface SessionEntry {
   // after several sets; several drops = stripping weight more than once.
   // Absent on entries logged before drop sets existed.
   drops?: DropSet[]
+  // The coach's cue for this exercise, when the session came from a planned workout.
+  coachNote?: string
 }
 
 export interface DropSet {
@@ -147,6 +149,11 @@ export interface Session {
   finished: boolean
   entries: SessionEntry[]
   notes: string
+  // Set when the session was started from a workout a coach queued: which plan,
+  // who queued it, and their message for the whole workout.
+  planId?: string
+  coachName?: string
+  coachNote?: string
 }
 
 export interface PlateInv {

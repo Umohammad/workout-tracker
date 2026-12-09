@@ -1101,3 +1101,111 @@ textarea {
 .sub code {
   word-break: break-all;
 }
+
+/* ---------- coach: queued workouts and coach links ---------- */
+.plancard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-color: #2f4a7a;
+  background: linear-gradient(90deg, rgba(96, 165, 250, 0.09), var(--card));
+}
+.plancard-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.plancard-head strong {
+  font-size: 17px;
+}
+.planwhen {
+  color: #93c5fd;
+  font-weight: 700;
+}
+.planwhen.late {
+  color: #fbbf24;
+}
+.plannote {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: #c9d1e0;
+}
+.planitems {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.planitems li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 10px;
+  font-size: 14.5px;
+}
+.plantarget {
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.planitemnote {
+  grid-column: 1 / -1;
+  color: var(--dim);
+  font-size: 13px;
+}
+.linkbtn.planskip {
+  padding: 2px 10px;
+  font-size: 13px;
+}
+.coachcard {
+  border-color: #2f4a7a;
+  background: rgba(96, 165, 250, 0.08);
+  font-size: 14px;
+}
+.coachcard p {
+  margin: 6px 0 0;
+  line-height: 1.4;
+}
+.coachtag {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #93c5fd;
+}
+.coachcue {
+  font-size: 13.5px;
+  color: #bfdbfe;
+  background: rgba(96, 165, 250, 0.1);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.coachrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--card2);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.coachrow .linkbtn {
+  width: auto;
+  padding: 4px 6px;
+}
+.coachmade {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--accent-dark);
+  border-radius: 10px;
+  padding: 12px;
+  background: rgba(74, 222, 128, 0.06);
+}
+.coachmade code {
+  word-break: break-all;
+  font-size: 12.5px;
+}

@@ -57,6 +57,9 @@ export function useSyncState(): SyncState {
   )
 }
 
+// For code outside React (the coach inbox) that needs the key or the last result.
+export const syncSnapshot = (): SyncState => state
+
 // The readable page; /api/progress serves the same report as JSON.
 export function progressUrl(): string {
   return location.origin + '/progress'

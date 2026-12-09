@@ -32,7 +32,7 @@ import { renderMarkdown, markdownToHtml } from './_lib/markdown.js'
 import { buildReport, freshStamp, DEFAULT_SESSIONS, DEFAULT_WEEKS, MAX_SESSIONS, MAX_WEEKS } from './_lib/report.js'
 import type { AppData } from '../src/types.js'
 import { PATHNAME, readStored, type Stored } from './_lib/store.js'
-
+import { PRIVATE, publicReadAllowed } from './_lib/coach.js'
 
 // Phone-generated keys are 32 hex chars; refuse anything guessable.
 const MIN_KEY_LENGTH = 16
@@ -127,6 +127,10 @@ export async function GET(request: Request): Promise<Response> {
   }
   let stored: Stored | null
   try {
+    // The owner can turn open links off (Settings → AI access); coach links keep working.
+    if (!(await publicReadAllowed())) {
+      return send(format, `# Workout progress report\n\n${PRIVATE}\n`, { error: PRIVATE }, 403)
+    }
     stored = await readStored()
   } catch (err) {
     console.error('blob read failed', err)
