@@ -154,6 +154,6 @@ describe('Custom GPT Action endpoints', () => {
     const spec = await (await at('/openapi.json')).json()
     expect(spec.openapi).toBe('3.1.0')
     expect(spec.servers[0].url).toBe('https://w.test')
-    expect(Object.values(spec.paths).map((p: any) => p.get.operationId)).toEqual(['getProgressReport', 'getExerciseHistory', 'getRawExport'])
+    expect(Object.values(spec.paths).map((p: any) => p.get.operationId)).toEqual(['getProgressReport', 'getExerciseHistory', 'getWorkoutTimeline', 'getRawExport'])
   })
 })

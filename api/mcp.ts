@@ -186,20 +186,25 @@ function buildServer(origin: string, coach: CoachInfo | null): McpServer {
     {
       title: 'Get timestamped workout timeline',
       description:
-        'When each workout started and ended and when every set was logged, as timestamps with the time zone marked. ' +
-        'Use it to line training up against other timestamped data, such as heart rate from a watch.',
+        'JSON timeline of workouts for lining training up against other timestamped data, such as heart rate from a watch. ' +
+        'Per workout: start/finish taps, activity windows ("bouts": the spans to join heart rate against, split where the ' +
+        'workout was paused 45+ minutes), and every logged set in time order (exercise, weight, reps) as epoch ms plus ' +
+        'ISO-8601 with the UTC offset. A set\'s time is when it was logged, normally the moment it ended. Implausible ' +
+        'times are dropped and suspect ones flagged; howToRead in the result explains every field and flag. Workouts ' +
+        'logged before set timing existed have a start time only. Newest workout first.',
       inputSchema: {
-        date: z.string().optional().describe('One day, YYYY-MM-DD (the phone\'s local date)'),
-        from: z.string().optional().describe('First day of a range, YYYY-MM-DD'),
-        to: z.string().optional().describe('Last day of a range, YYYY-MM-DD'),
-        sessions: z.number().int().min(1).max(MAX_TIMELINE_SESSIONS).optional().describe('Most recent workouts to return when no date is given (default 5)'),
+        date: z.string().optional().describe("One day, YYYY-MM-DD, matched against the phone's local date of each workout. Takes precedence over from/to"),
+        from: z.string().optional().describe('First day of a range, YYYY-MM-DD, inclusive. Omit for no lower bound'),
+        to: z.string().optional().describe('Last day of a range, YYYY-MM-DD, inclusive. Omit for no upper bound'),
+        sessions: z.number().int().min(1).max(MAX_TIMELINE_SESSIONS).optional().describe(`Most recent workouts to return when no date or range is given (default 5, max ${MAX_TIMELINE_SESSIONS}). Date ranges return up to ${MAX_TIMELINE_SESSIONS}`),
       },
       annotations: readOnly,
     },
     async ({ date, from, to, sessions }) =>
-      withData('get_workout_timeline', s =>
-        text(JSON.stringify({ ...freshness(s), ...workoutTimeline(s.data, { now: new Date(), date, from, to, sessions }) }))
-      )
+      withData('get_workout_timeline', s => {
+        const t = workoutTimeline(s.data, { now: new Date(), date, from, to, sessions })
+        return text(JSON.stringify({ ...freshness(s), ...t }), typeof t.error === 'string')
+      })
   )
 
   // ChatGPT's connectors (and deep research) look for this search/fetch pair.
