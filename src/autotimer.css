@@ -1,0 +1,119 @@
+/* ---------- interval auto timer (inside an exercise tile) ---------- */
+
+/* Big enough to hit with a dumbbell in the other hand. */
+.autotimer-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--accent-dark);
+  color: #fff;
+  font-size: 19px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.autotimer-start span {
+  font-size: 12.5px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.autotimer-start:disabled {
+  background: var(--card2);
+  border: 1px dashed var(--border);
+  color: var(--dim);
+  font-size: 15px;
+}
+
+/* The running panel. Each phase has its own colour so a glance is enough:
+   yellow = get ready, green = work, blue = rest. */
+.autotimer {
+  --phase: #fbbf24;
+  --phase-bg: rgba(251, 191, 36, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-radius: var(--radius);
+  border: 2px solid var(--phase);
+  background: var(--phase-bg);
+}
+.autotimer.work {
+  --phase: var(--accent);
+  --phase-bg: rgba(74, 222, 128, 0.12);
+}
+.autotimer.rest {
+  --phase: #60a5fa;
+  --phase-bg: rgba(96, 165, 250, 0.12);
+}
+.autotimer.done {
+  --phase: var(--accent);
+  --phase-bg: rgba(74, 222, 128, 0.12);
+}
+.autotimer-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.autotimer-phase {
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: var(--phase);
+}
+.autotimer-round {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+.autotimer-time {
+  font-size: 64px;
+  line-height: 1;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--phase);
+}
+.autotimer-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.autotimer-bar > div {
+  height: 100%;
+  background: var(--phase);
+  transition: width 0.2s linear;
+}
+.autotimer-stop {
+  width: 100%;
+  min-height: 60px;
+  border-radius: var(--radius);
+  background: var(--danger);
+  color: #10131a;
+  font-size: 20px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+
+.autotimer-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text);
+  background: var(--card2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.autotimer-notice button {
+  color: var(--dim);
+  font-weight: 700;
+  padding: 0 2px;
+}

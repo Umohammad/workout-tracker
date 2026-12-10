@@ -141,6 +141,34 @@ function beep() {
   } catch {}
 }
 
+// One short note on the shared context, for cues other than the rest alarm.
+// `delay` is seconds from now, so a few calls can make a little phrase.
+export function tone(freq: number, dur: number, delay = 0, gain = 0.4, type: OscillatorType = 'sine') {
+  try {
+    primeAudio()
+    const ctx = audioCtx
+    if (!ctx) return
+    const t0 = ctx.currentTime + delay
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    o.type = type
+    o.frequency.value = freq
+    g.gain.setValueAtTime(0.001, t0)
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.015)
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur)
+    o.connect(g)
+    g.connect(ctx.destination)
+    o.start(t0)
+    o.stop(t0 + dur + 0.02)
+  } catch {}
+}
+
+export function buzz(pattern: number | number[]) {
+  try {
+    navigator.vibrate?.(pattern)
+  } catch {}
+}
+
 // ---------- notifications ----------
 
 const NOTIF_TAG = 'rest-timer'

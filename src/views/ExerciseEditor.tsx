@@ -42,9 +42,12 @@ export default function ExerciseEditor({
   const [goalKind, setGoalKind] = useState<'setsreps' | 'interval'>(existing?.goal.kind ?? 'setsreps')
   const [sets, setSets] = useState(existing?.goal.kind === 'setsreps' ? existing.goal.sets : 3)
   const [reps, setReps] = useState(existing?.goal.kind === 'setsreps' ? existing.goal.reps : 8)
-  const [activeSec, setActiveSec] = useState(existing?.goal.kind === 'interval' ? existing.goal.activeSec : 30)
-  const [restSec, setRestSec] = useState(existing?.goal.kind === 'interval' ? existing.goal.restSec : 30)
-  const [intervals, setIntervals] = useState(existing?.goal.kind === 'interval' ? existing.goal.intervals : 4)
+  // Interval goals are stored as activeSec / restSec / intervals; on screen they
+  // are a work time, a rest time and a number of sets, which is what the auto
+  // timer in a workout runs.
+  const [activeSec, setActiveSec] = useState(existing?.goal.kind === 'interval' ? existing.goal.activeSec : 60)
+  const [restSec, setRestSec] = useState(existing?.goal.kind === 'interval' ? existing.goal.restSec : 60)
+  const [intervals, setIntervals] = useState(existing?.goal.kind === 'interval' ? existing.goal.intervals : 3)
 
   // Switching type re-answers the per-side question with that type's default —
   // "Dumbbell" should mean two dumbbells without anyone having to think about it.
@@ -157,7 +160,7 @@ export default function ExerciseEditor({
             Sets × Reps
           </button>
           <button className={'choice' + (goalKind === 'interval' ? ' active' : '')} onClick={() => setGoalKind('interval')}>
-            Intervals
+            Timed intervals
           </button>
         </div>
 
@@ -167,11 +170,18 @@ export default function ExerciseEditor({
             <NumField label="Reps" value={reps} onChange={setReps} min={1} />
           </div>
         ) : (
-          <div className="numrow">
-            <NumField label="Active (s)" value={activeSec} onChange={setActiveSec} min={5} step={5} />
-            <NumField label="Rest (s)" value={restSec} onChange={setRestSec} min={0} step={5} />
-            <NumField label="Rounds" value={intervals} onChange={setIntervals} min={1} />
-          </div>
+          <>
+            <div className="numrow">
+              <NumField label="Work (sec)" value={activeSec} onChange={setActiveSec} min={5} step={5} />
+              <NumField label="Rest (sec)" value={restSec} onChange={setRestSec} min={0} step={5} />
+              <NumField label="Sets" value={intervals} onChange={setIntervals} min={1} />
+            </div>
+            <p className="sub">
+              {Math.max(1, intervals)} set{Math.max(1, intervals) === 1 ? '' : 's'} of {Math.max(5, activeSec)} s work, with{' '}
+              {Math.max(0, restSec)} s rest between sets. In a workout, the ▶ Auto timer button counts you in for 5 s,
+              then runs these work and rest times with beeps and ticks off each set as it ends.
+            </p>
+          </>
         )}
       </div>
 
