@@ -21,6 +21,8 @@ import {
   setsSummary,
 } from '../sessions'
 import { EXERCISE_TYPE_LABELS, MUSCLE_COLORS, PlateInv, Session, SessionEntry, goalLabel, sidesFor } from '../types'
+import { FALLBACK_SPEC, fillNextRound, roundsToRun } from '../autotimer'
+import { AutoTimerButton, AutoTimerNotice, AutoTimerPanel, useAutoTimer } from '../autotimer-ui'
 
 // Keep the screen awake mid-workout (chalky hands shouldn't have to unlock a phone)
 function useWakeLock() {
@@ -226,7 +228,7 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
 
 function ExerciseTile({ session, entry, index }: { session: Session; entry: SessionEntry; index: number }) {
   const { data, update } = useStore()
-  const { start } = useTimer()
+  const { start, stop: stopRest } = useTimer()
   const s = data.settings
   const ex = data.exercises.find(e => e.id === entry.exerciseId)
   const isBarType = ex?.type === 'barbell' || ex?.type === 'ezbar'
@@ -234,7 +236,13 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
   const barW = ex?.type === 'ezbar' ? s.ezBarWeight : s.barWeight
   const last = lastLogFor(data, entry.exerciseId, session.id)
   const interval = entry.goalKind === 'interval'
-  const spec = entry.intervalSpec
+  // Older entries were logged before the spec was snapshotted onto them: fall
+  // back to the exercise's interval goal as it is now, then to 60 / 60 × 3.
+  const spec =
+    entry.intervalSpec ??
+    (ex?.goal.kind === 'interval'
+      ? { activeSec: ex.goal.activeSec, restSec: ex.goal.restSec, intervals: ex.goal.intervals }
+      : FALLBACK_SPEC)
   const perSide = sidesFor(ex) === 2
 
   const updEntry = (fn: (e: SessionEntry) => SessionEntry) =>
@@ -268,6 +276,22 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
   const setRep = (seg: Seg, i: number, next: number | null, at: number = Date.now()) =>
     updSeg(seg, d => logRep(d, i, next, session.finished ? null : at))
 
+  // The auto timer logs each round as its work interval ends, at the time it
+  // was scheduled to end. It goes through updSeg (not tap), so it never starts
+  // the rest timer for a round; the rest timer only starts once the whole block
+  // is done, for the rest before the next exercise.
+  const auto = useAutoTimer({
+    owner: `${session.id}:${index}`,
+    label: ex?.name ?? 'another exercise',
+    logRound: at => updSeg(-1, d => fillNextRound(d, at)),
+    onBegin: () => stopRest(),
+    onFinish: lateMs => {
+      const left = Math.round(spec.restSec - lateMs / 1000)
+      if (spec.restSec > 0 && left > 0) start(left)
+    },
+  })
+  const autoRunning = auto.run !== null
+
   const bumpWeight = (seg: Seg, dir: 1 | -1) =>
     updSeg(seg, d => ({ ...d, weight: nextWeight(d.weight, dir, step, minW) }))
 
@@ -278,7 +302,9 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
     else if (v === 0) next = null
     else next = interval ? null : v - 1
     setRep(seg, i, next)
-    if (v === null) start(interval && spec ? Math.max(5, spec.restSec) : s.defaultTimerSec)
+    // Mid-run the auto timer is already timing the rest; a hand tick must not
+    // put a second timer on screen.
+    if (v === null && !autoRunning) start(interval ? Math.max(5, spec.restSec) : s.defaultTimerSec)
   }
 
   const longPress = (seg: Seg, i: number) => {
@@ -342,12 +368,12 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
           <strong>{ex?.name ?? 'Unknown exercise'}</strong>
           <div className="sub">
             {ex ? EXERCISE_TYPE_LABELS[ex.type] : ''} · {ex?.muscleGroup} ·{' '}
-            {interval && spec
+            {interval
               ? `${spec.intervals} × ${spec.activeSec}s on / ${spec.restSec}s off`
               : `${entry.targetSets}×${entry.targetReps}`}
           </div>
         </div>
-        {logged ? (
+        {autoRunning ? null : logged ? (
           <span className="pct" style={{ color: ratioColor(ratio) }}>
             {Math.round(ratio * 100)}%
           </span>
@@ -409,6 +435,17 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
         </div>
       )}
 
+      {interval && !session.finished && (
+        <>
+          {autoRunning ? (
+            <AutoTimerPanel timer={auto} rounds={auto.run!.rounds} />
+          ) : (
+            <AutoTimerButton timer={auto} spec={spec} rounds={roundsToRun(entry.reps, spec.intervals)} />
+          )}
+          <AutoTimerNotice timer={auto} />
+        </>
+      )}
+
       <div className="circles">
         {[-1, ...drops.map((_, k) => k)].map(seg => (
           <Fragment key={seg}>
@@ -458,7 +495,11 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
         )}
       </div>
       <div className="circleshint">
-        tap = log set · tap again = −1 rep · hold = +1 rep{!interval ? ' · ↓ = drop set at a lighter weight' : ''}
+        {interval
+          ? session.finished
+            ? 'tap a circle = mark or clear a round · ＋ / − = add or remove a round'
+            : 'Auto timer: 5 s to get set, then work and rest with beeps, ticking a circle as each round ends · tap a circle = mark or clear a round by hand · ＋ / − = add or remove a round'
+          : 'tap = log set · tap again = −1 rep · hold = +1 rep · ↓ = drop set at a lighter weight'}
       </div>
     </div>
   )
