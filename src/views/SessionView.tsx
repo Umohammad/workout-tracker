@@ -24,33 +24,55 @@ import { EXERCISE_TYPE_LABELS, MUSCLE_COLORS, PlateInv, Session, SessionEntry, g
 import { FALLBACK_SPEC, fillNextRound, roundsToRun } from '../autotimer'
 import { AutoTimerButton, AutoTimerNotice, AutoTimerPanel, useAutoTimer } from '../autotimer-ui'
 
-// Keep the screen awake mid-workout (chalky hands shouldn't have to unlock a phone)
-function useWakeLock() {
+// Keep the screen awake mid-workout (chalky hands shouldn't have to unlock a phone).
+// Returns whether the lock is actually held right now: false when the browser
+// has no wake lock, refused it, or released it (the platform drops it whenever
+// the page is hidden) and it has not been re-acquired yet. The auto timer
+// warns about screen lock when it is false, because a locked phone freezes
+// the page and ends the run.
+function useWakeLock(): boolean {
+  const supported = typeof navigator !== 'undefined' && 'wakeLock' in navigator
+  const [held, setHeld] = useState(supported)
   useEffect(() => {
+    if (!supported) return
     let lock: any = null
+    let gone = false
     const req = async () => {
       try {
-        lock = await (navigator as any).wakeLock?.request('screen')
-      } catch {}
+        const l = await (navigator as any).wakeLock.request('screen')
+        if (gone) {
+          void l.release?.()
+          return
+        }
+        lock = l
+        setHeld(!l.released)
+        l.addEventListener?.('release', () => {
+          if (lock === l && !gone) setHeld(false)
+        })
+      } catch {
+        if (!gone) setHeld(false)
+      }
     }
     void req()
     const onVis = () => {
-      if (document.visibilityState === 'visible') void req()
+      if (document.visibilityState === 'visible' && (!lock || lock.released)) void req()
     }
     document.addEventListener('visibilitychange', onVis)
     return () => {
+      gone = true
       document.removeEventListener('visibilitychange', onVis)
       try {
         lock?.release?.()
       } catch {}
     }
-  }, [])
+  }, [supported])
+  return held
 }
 
 export default function SessionView({ sessionId }: { sessionId: string }) {
   const { data, update } = useStore()
   const { go } = useNav()
-  useWakeLock()
+  const wakeLockHeld = useWakeLock()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [search, setSearch] = useState('')
   const session = data.sessions.find(s => s.id === sessionId)
@@ -145,7 +167,7 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
       )}
 
       {session.entries.map((entry, i) => (
-        <ExerciseTile key={entry.exerciseId + '-' + i} session={session} entry={entry} index={i} />
+        <ExerciseTile key={entry.exerciseId + '-' + i} session={session} entry={entry} index={i} wakeLockHeld={wakeLockHeld} />
       ))}
       {session.entries.length === 0 && (
         <p className="sub">
@@ -226,7 +248,17 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
   )
 }
 
-function ExerciseTile({ session, entry, index }: { session: Session; entry: SessionEntry; index: number }) {
+function ExerciseTile({
+  session,
+  entry,
+  index,
+  wakeLockHeld,
+}: {
+  session: Session
+  entry: SessionEntry
+  index: number
+  wakeLockHeld: boolean
+}) {
   const { data, update } = useStore()
   const { start, stop: stopRest } = useTimer()
   const s = data.settings
@@ -291,11 +323,17 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
     },
   })
   const autoRunning = auto.run !== null
+  // While the timer runs, this tile's circles and ＋ / − / drop are inert. The
+  // run fills "the first empty circle", so a habit tap (or a dumbbell bumping
+  // the screen) would shift rounds into the wrong circle or clear one the
+  // timer just logged. They stay on screen, dimmed, so nothing jumps.
+  const locked = autoRunning
 
   const bumpWeight = (seg: Seg, dir: 1 | -1) =>
     updSeg(seg, d => ({ ...d, weight: nextWeight(d.weight, dir, step, minW) }))
 
   const tap = (seg: Seg, i: number) => {
+    if (locked) return
     const v = segReps(seg)[i]
     let next: number | null
     if (v === null) next = interval ? 1 : entry.targetReps
@@ -308,6 +346,7 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
   }
 
   const longPress = (seg: Seg, i: number) => {
+    if (locked) return
     if (interval) {
       tap(seg, i)
       return
@@ -317,7 +356,9 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
     if (v === null) start(s.defaultTimerSec)
   }
 
-  const addSet = (seg: Seg) => updSeg(seg, addSetTo)
+  const addSet = (seg: Seg) => {
+    if (!locked) updSeg(seg, addSetTo)
+  }
   // Main sets keep their target count; a drop keeps at least one circle (✕
   // removes the whole drop).
   const floorOf = (seg: Seg) => (seg < 0 ? entry.targetSets : 1)
@@ -326,13 +367,15 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
       d.reps.length > floorOf(seg) && d.reps[d.reps.length - 1] === null ? removeLastSetFrom(d) : d
     )
 
-  const addDrop = () =>
+  const addDrop = () => {
+    if (locked) return
     updEntry(en => {
       const ds = en.drops ?? []
       const from = ds.length ? ds[ds.length - 1].weight : en.weight
       const weight = defaultDropWeight(from, step, minW, last?.drops?.[ds.length]?.weight)
       return { ...en, drops: [...ds, { weight, reps: [null] }] }
     })
+  }
   const removeDrop = (k: number) =>
     updEntry(en => {
       const ds = (en.drops ?? []).filter((_, j) => j !== k)
@@ -347,6 +390,7 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
   const lastEmpty = lastReps.length > 0 && lastReps[lastReps.length - 1] === null
   const canRemoveLast = lastEmpty && (lastSeg >= 0 || lastReps.length > entry.targetSets)
   const removeLast = () => {
+    if (locked) return
     if (lastSeg >= 0 && lastReps.length === 1) removeDrop(lastSeg)
     else removeSet(lastSeg)
   }
@@ -373,11 +417,13 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
               : `${entry.targetSets}×${entry.targetReps}`}
           </div>
         </div>
-        {autoRunning ? null : logged ? (
+        {/* Tiles are keyed by position, so removing an earlier one would remount
+            (and so end) a running timer further down: no ✕ anywhere mid-run. */}
+        {logged ? (
           <span className="pct" style={{ color: ratioColor(ratio) }}>
             {Math.round(ratio * 100)}%
           </span>
-        ) : (
+        ) : auto.anyRunning ? null : (
           <button className="iconbtn danger" onClick={removeEntry} aria-label="Remove exercise from this session">✕</button>
         )}
       </div>
@@ -443,10 +489,20 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
             <AutoTimerButton timer={auto} spec={spec} rounds={roundsToRun(entry.reps, spec.intervals)} />
           )}
           <AutoTimerNotice timer={auto} />
+          {!autoRunning && !auto.busyWith && (
+            <>
+              <div className="autotimer-hint">Cues are sounds: turn media volume up and, on iPhone, the silent switch off.</div>
+              {!wakeLockHeld && (
+                <div className="autotimer-hint warn">
+                  This phone may lock its screen mid-timer; set auto-lock to Never or keep the screen awake.
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
 
-      <div className="circles">
+      <div className={'circles' + (locked ? ' autotimer-locked' : '')} aria-disabled={locked || undefined}>
         {[-1, ...drops.map((_, k) => k)].map(seg => (
           <Fragment key={seg}>
             {seg >= 0 && <span className="dropdiv" role="separator" aria-label={`Drop ${seg + 1}: ${drops[seg].weight} ${s.unit}`} />}
@@ -498,7 +554,7 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
         {interval
           ? session.finished
             ? 'tap a circle = mark or clear a round · ＋ / − = add or remove a round'
-            : 'Auto timer: 5 s to get set, then work and rest with beeps, ticking a circle as each round ends · tap a circle = mark or clear a round by hand · ＋ / − = add or remove a round'
+            : 'Auto timer: 5 s to get set, then work and rest with beeps, ticking a circle as each round ends (circles are locked while it runs) · tap a circle = mark or clear a round by hand · ＋ / − = add or remove a round'
           : 'tap = log set · tap again = −1 rep · hold = +1 rep · ↓ = drop set at a lighter weight'}
       </div>
     </div>
