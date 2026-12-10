@@ -54,6 +54,8 @@ const EXS: Exercise[] = [
   ex('fly', 'Chest', 'cable'),
   ex('row', 'Back'),
   ex('dead', 'Full Body'),
+  ex('squat', 'Legs'),
+  ex('push', 'Triceps', 'cable'),
   ex('curl', 'Biceps', 'dumbbell'),
   ex('dips', 'Triceps', 'calisthenics'),
   ex('plank', 'Core', 'calisthenics', 60),
@@ -116,10 +118,59 @@ describe('effort credit', () => {
     expect(estimatedMax(100, 40)).toBe(estimatedMax(100, 20))
   })
 
-  it('rates warm-ups against the heaviest set of the same session', () => {
-    const data = log(session(T0, [entry('bench', 60, [10]), entry('bench', 150, [10])]))
-    // 60 / 150 = 0.4 of the session best: no credit; the top set: one full set.
-    expect(m(data, T0, 'Chest').xp).toBeCloseTo(10, 10)
+  it('rates warm-ups on an established lift against earlier sessions', () => {
+    const data = log(session(T0, [entry('bench', 150, [10])]), session(T0 + 2 * D, [entry('bench', 60, [10]), entry('bench', 150, [10])]))
+    // 60 / 150 = 0.4 of the earlier best: no credit; the top set: one full set.
+    expect(m(data, T0 + 2 * D, 'Chest').xp).toBeCloseTo(20, 10)
+  })
+
+  it('measures a set against the best so far this session, so later sets never take credit back', () => {
+    // A new lift: 3 × 100 × 5, then 3 × 150 × 5 appended one set at a time.
+    const reps: (number | null)[] = []
+    let last = -1
+    const xps: number[] = []
+    for (let k = 0; k < 6; k++) {
+      reps.push(5)
+      const entries = [entry('bench', 100, reps.slice(0, 3))]
+      if (reps.length > 3) entries.push(entry('bench', 150, reps.slice(3)))
+      const xp = m(log(session(T0, entries)), T0, 'Chest').xp
+      expect(xp).toBeGreaterThanOrEqual(last)
+      last = xp
+      xps.push(xp)
+    }
+    expect(xps[2]).toBeCloseTo(30, 10)
+    expect(xps[5]).toBeCloseTo(60, 10)
+  })
+
+  it('keeps weight-0 and weighted sets of a loaded exercise apart', () => {
+    // A forgotten weight, then the real thing: no giant PR bonus for the 70 lb sets.
+    const forgot = log(session(T0, [entry('push', 0, [12, 12])]), session(T0 + 3 * D, [entry('push', 70, [12, 12])]))
+    expect(m(forgot, T0 + 3 * D, 'Triceps').xp).toBeCloseTo(40, 10)
+    // The reverse: weighted history, then a session logged at 0 still trains the muscle.
+    const reverse = log(session(T0, [entry('push', 70, [12, 12])]), session(T0 + 3 * D, [entry('push', 0, [12, 12])]))
+    const t = m(reverse, T0 + 3 * D, 'Triceps')
+    expect(t.xp).toBeCloseTo(40, 10)
+    expect(t.bar).toBe(1)
+    // Weight-0 sets still compare with earlier weight-0 sets, on reps.
+    const reps = log(session(T0, [entry('push', 0, [20])]), session(T0 + 3 * D, [entry('push', 0, [5])]))
+    expect(m(reps, T0 + 3 * D, 'Triceps').xp).toBeCloseTo(10 + 10 * curveCredit((1 + 5 / 30) / (1 + 20 / 30)), 10)
+  })
+
+  it('counts a session that appears twice only once', () => {
+    const s1 = session(T0, [entry('bench', 100, [10, 10])])
+    expect(m(log(s1, { ...s1 }), T0, 'Chest').xp).toBeCloseTo(20, 10)
+    // Without ids, both copies are kept.
+    const a = { ...s1, id: '' }
+    expect(m(log(a, { ...a }), T0, 'Chest').xp).toBeGreaterThan(20)
+  })
+
+  it('gives Glutes half of every Legs set, on top of full credit to Legs', () => {
+    const r = muscleLevels(log(session(T0, [entry('squat', 200, [5])])), T0)
+    const g = r.muscles.find(x => x.muscle === 'Glutes')!
+    expect(r.muscles.find(x => x.muscle === 'Legs')!.xp).toBeCloseTo(10, 10)
+    expect(g.xp).toBeCloseTo(5, 10)
+    expect(g.bar).toBeCloseTo(0.25, 10)
+    expect(LEVEL_RULES.secondary).toEqual({ Legs: { Glutes: 0.5 } })
   })
 
   it('adds a PR bonus for beating the earlier all-time best, capped at 0.5', () => {
@@ -269,10 +320,16 @@ describe('decay', () => {
     expect(c.lossRatePerDay).toBe(0.015)
   })
 
-  it('never falls below half the peak', () => {
-    const c = m(eight, empty + 400 * D, 'Chest')
+  it('never falls below half the peak, and calls that calm, not urgent', () => {
+    const r = muscleLevels(eight, empty + 400 * D)
+    const c = r.muscles.find(x => x.muscle === 'Chest')!
     expect(c.xp).toBeCloseTo(40, 8)
     expect(c.atFloor).toBe(true)
+    expect(c.status).toBe('at_floor')
+    expect(r.attention).toEqual([])
+    const md = levelsMarkdown(eight, empty + 400 * D)
+    expect(md).not.toContain('prioritise Chest')
+    expect(md).toContain('At their floor (50 % of peak, losing nothing more): Chest.')
     expect(c.lossRatePerDay).toBe(0)
     expect(c.xpLostToDecay).toBeCloseTo(40, 8)
     expect(c.rebuilding).toBe(true)
@@ -407,6 +464,8 @@ describe('reading the log', () => {
 describe('words', () => {
   it('derives the explanation from the rules', () => {
     const text = rulesSummary().join(' ')
+    expect(text).toContain('Any set that earns credit stops the loss')
+    expect(text).toContain('Legs sets also count 50 % toward Glutes')
     expect(text).toContain(`${LEVEL_RULES.barDays} days`)
     expect(text).toContain('0.5 %')
     expect(text).toContain('×1.5')
@@ -420,6 +479,20 @@ describe('words', () => {
     expect(md).toMatch(/## Needs attention\n\n- Chest: losing 0\.5 % of its XP a day/)
     expect(md).toContain('**Next workouts:** prioritise Chest')
     expect(levelsMarkdown(log(), T0)).toContain('- Nothing:')
+  })
+})
+
+describe('what the coach is told to train', () => {
+  it('does not ask for a muscle trained hours ago just because its bar is low', () => {
+    // One hard Legs set this morning: half a bar, "due" by the evening.
+    const data = log(session(T0, [entry('squat', 200, [5])]), session(T0 - 10 * D, [entry('row', 100, [10, 10])]))
+    const at = T0 + 13 * H
+    expect(m(data, at, 'Legs').status).toBe('due')
+    const line = levelsMarkdown(data, at).split('**Next workouts:** ')[1]
+    expect(line).toMatch(/^prioritise Back \(about to lose, or losing, XP\)/)
+    expect(line).not.toMatch(/prioritise[^;]*Legs/)
+    expect(line).toContain('trained in the last 48 h, so still recovering and can wait: Legs, Glutes')
+    expect(line).toContain('more than a token set next time')
   })
 })
 
