@@ -51,7 +51,6 @@ export default function ExercisesView() {
   return (
     <div className="page">
       <header className="pagehead">
-        <button className="backbtn" onClick={() => go({ name: 'home' })}>‹</button>
         <h1>Exercise Library</h1>
       </header>
 

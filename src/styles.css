@@ -270,20 +270,6 @@ textarea {
   padding: 10px 14px;
 }
 
-.freeformbtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  background: var(--card);
-  border: 1px solid var(--accent-dark);
-  border-radius: var(--radius);
-  padding: 14px;
-  font-weight: 700;
-  color: var(--accent);
-}
-
 .workoutcard {
   display: flex;
   align-items: center;
@@ -1011,20 +997,33 @@ textarea {
 }
 .bottomnav button {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
   padding: 10px 0 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--dim);
+  white-space: nowrap;
 }
 .bottomnav button.active {
   color: var(--accent);
 }
 .navicon {
+  position: relative;
   font-size: 20px;
+}
+.navdot {
+  position: absolute;
+  top: -1px;
+  right: -6px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px #12151c;
 }
 
 /* ---------- volume report ---------- */
@@ -1208,4 +1207,168 @@ textarea {
 .coachmade code {
   word-break: break-all;
   font-size: 12.5px;
+}
+
+/* ---------- home header ---------- */
+.headright {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.headright .weekchip {
+  padding: 6px 10px;
+}
+.headstart {
+  background: var(--accent-dark);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14.5px;
+  border-radius: 10px;
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+
+/* ---------- muscle levels ---------- */
+.levels {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.levels .sectionhead {
+  margin-bottom: 0;
+}
+.lvalert {
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid #4d431f;
+  border-radius: var(--radius);
+  color: #fbbf24;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.lvalert.red {
+  background: rgba(248, 113, 113, 0.08);
+  border-color: #5b2a2a;
+  color: var(--danger);
+}
+.lvalert strong {
+  display: block;
+  margin-bottom: 2px;
+}
+.lvalert-name {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.lvgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.lvrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  text-align: left;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 7px;
+}
+.lvrow.open {
+  border-color: var(--accent-dark);
+}
+.lvring {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+.lvring text {
+  font-size: 13px;
+  font-weight: 800;
+}
+.lvinfo {
+  flex: 1;
+  min-width: 0;
+}
+.lvname {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.lvup,
+.lvdown {
+  font-size: 10.5px;
+  font-weight: 800;
+}
+.lvup {
+  color: var(--accent);
+}
+.lvdown {
+  color: var(--danger);
+}
+.lvxp {
+  color: var(--dim);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lvbar {
+  height: 5px;
+  margin: 4px 0 2px;
+  border-radius: 3px;
+  background: var(--card2);
+  overflow: hidden;
+}
+.lvbar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.lvcap {
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lvdetail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  padding: 12px 14px;
+}
+.lvbonus {
+  color: var(--accent);
+}
+.lvwarn {
+  color: var(--danger);
+}
+.lvhow {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.lvhow summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 2px 0;
+}
+.lvhow ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.lvhow li + li {
+  margin-top: 4px;
 }

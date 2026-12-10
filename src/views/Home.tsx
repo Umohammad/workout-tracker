@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
 import { useStore } from '../store'
 import { useNav } from '../nav'
-import { createEmptySession, createSession, formatDate } from '../sessions'
+import { createEmptySession, createSession, formatDate, sessionTitle } from '../sessions'
 import { Workout, pinnedFirst, todayStr, uid } from '../types'
 import { dismissPlan, refreshCoach, startPlan, useCoachState } from '../coach'
 import { itemTarget, type PlannedWorkout } from '../../api/_lib/plans.js'
+import MuscleLevels from './MuscleLevels'
 
 // "Today", "Tomorrow", or the date; an undated plan is for whenever you next train.
 function planWhen(date: string | null, today: string): string {
@@ -78,13 +79,18 @@ export default function Home() {
     <div className="page">
       <header className="pagehead">
         <h1>Train</h1>
-        {thisWeek > 0 && <span className="weekchip">🔥 {thisWeek} this week</span>}
+        <div className="headright">
+          {thisWeek > 0 && <span className="weekchip">🔥 {thisWeek} this week</span>}
+          <button className="headstart" onClick={startFreeform}>
+            Start Workout
+          </button>
+        </div>
       </header>
 
       {inProgress.map(s => (
         <button key={s.id} className="card resumecard" onClick={() => go({ name: 'session', sessionId: s.id })}>
           <div>
-            <strong>{s.workoutName}</strong>
+            <strong>{sessionTitle(data, s)}</strong>
             <div className="sub">In progress · {formatDate(s.date)} — tap to resume</div>
           </div>
           <span className="resumebadge">▶ Resume</span>
@@ -121,11 +127,11 @@ export default function Home() {
         </>
       )}
 
-      <button className="freeformbtn" onClick={startFreeform}>▶ Start Empty Workout</button>
+      <MuscleLevels />
 
       <h2 className="sectionhead">Saved Workouts</h2>
       {data.workouts.length === 0 && (
-        <p className="sub">No Saved Workouts yet — create one below, or just start an empty workout.</p>
+        <p className="sub">No Saved Workouts yet — create one below, or tap Start Workout to log as you go.</p>
       )}
       {pinnedFirst(data.workouts).map(w => {
         const names = w.exerciseIds
@@ -156,14 +162,13 @@ export default function Home() {
       })}
 
       <button className="bigbtn" onClick={newWorkout}>＋ New Saved Workout</button>
-      <button className="linkbtn" onClick={() => go({ name: 'exercises' })}>Manage exercise library ›</button>
 
       {recent.length > 0 && (
         <>
           <h2 className="sectionhead">Recent sessions</h2>
           {recent.map(s => (
             <button key={s.id} className="card historyrow" onClick={() => go({ name: 'history' })}>
-              <span>{s.workoutName}</span>
+              <span>{sessionTitle(data, s)}</span>
               <span className="sub">{formatDate(s.date)}</span>
             </button>
           ))}

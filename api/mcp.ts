@@ -52,20 +52,22 @@ import {
 import { MAX_SESSIONS, MAX_WEEKS, sidesFor } from './_lib/report.js'
 import { NO_STORAGE, NOT_SYNCED, NOT_SYNCED_FIX, readStored, type Stored } from './_lib/store.js'
 import { MAX_TIMELINE_SESSIONS, workoutTimeline } from './_lib/timeline.js'
-import { levelsMarkdown } from './_lib/levels.js'
+import { LEVEL_RULES, levelsMarkdown } from './_lib/levels.js'
 import type { Exercise } from '../src/types.js'
 
 const READING =
   "Live access to the owner's personal strength-training log, synced from their workout tracker app. " +
   'Call get_progress_report whenever the user asks about their training, and call it again for every new question: ' +
   'the data changes as they train, so never answer from an earlier result in the conversation. ' +
-  'Use get_exercise_history for one lift in depth, get_raw_export for everything.'
+  'Use get_exercise_history for one lift in depth, get_raw_export for everything. ' +
+  'Call get_muscle_levels to see which muscle groups are due or about to lose progress, and weight your advice toward them.'
 
 const INSTRUCTIONS = READING + ' All tools are read-only.'
 
 const COACHING =
   READING +
   ' You are connected as a coach and can also queue future workouts onto the owner\'s phone. ' +
+  'Before planning, call get_muscle_levels and weight the plan toward the muscle groups that are due or about to lose progress. ' +
   'Call list_exercises for the exercise ids, then create_planned_workout with a target weight, sets and reps for each exercise; ' +
   'base targets on what the log shows they actually lifted. The workout appears in their app, and they start it there. ' +
   'Use list_planned_workouts to see what is already queued before adding more, update_planned_workout or cancel_planned_workout ' +
@@ -314,8 +316,9 @@ function buildServer(origin: string, coach: CoachInfo | null): McpServer {
     {
       title: 'Get muscle levels and consistency',
       description:
-        "Each muscle group's level (built by hard training volume) and consistency bar (drains while the muscle goes untrained), " +
-        'with which groups are due and which are about to lose progress.',
+        `Each muscle group's level (built by hard training volume) and consistency bar (drains over ${LEVEL_RULES.barDays} days while the muscle goes untrained, ` +
+        'then the muscle starts losing XP), with how the system works, which groups are due, which are about to lose progress, and what to prioritise next. ' +
+        'Times are given as hours or days from now.',
       inputSchema: {},
       annotations: readOnly,
     },

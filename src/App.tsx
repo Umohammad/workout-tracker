@@ -14,6 +14,7 @@ import ExercisesView from './views/Exercises'
 import History from './views/History'
 import Reports from './views/Reports'
 import SettingsView from './views/Settings'
+import { LevelsDot } from './views/MuscleLevels'
 
 export default function App() {
   const [data, setData] = useState<AppData>(loadData)
@@ -70,10 +71,12 @@ export default function App() {
       break
   }
 
+  // The exercise library is its own tab, and so is an exercise opened from it.
   const tab =
     view.name === 'progress' ? 'progress'
     : view.name === 'settings' ? 'settings'
     : view.name === 'history' ? 'history'
+    : view.name === 'exercises' || (view.name === 'editExercise' && view.back.name === 'exercises') ? 'library'
     : 'home'
 
   return (
@@ -86,7 +89,14 @@ export default function App() {
             <main className="main">{content}</main>
             <nav className="bottomnav">
               <button className={tab === 'home' ? 'active' : ''} onClick={() => setView({ name: 'home' })}>
-                <span className="navicon">🏋️</span>Train
+                <span className="navicon">
+                  🏋️
+                  <LevelsDot />
+                </span>
+                Train
+              </button>
+              <button className={tab === 'library' ? 'active' : ''} onClick={() => setView({ name: 'exercises' })}>
+                <span className="navicon">📚</span>Library
               </button>
               <button className={tab === 'history' ? 'active' : ''} onClick={() => setView({ name: 'history' })}>
                 <span className="navicon">🗓️</span>History
