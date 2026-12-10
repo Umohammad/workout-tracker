@@ -7,6 +7,7 @@ A personal strength-training PWA. Local-first: **all data lives in your browser'
 - **Interval auto timer**: on a timed exercise, **Auto timer** counts 5 seconds to get set, then runs work and rest for the exercise's own seconds with sound cues, ticking a round as each work interval ends. Stop keeps the finished rounds and drops the one in progress
 - **Timestamps**: every set records when it was logged and every workout when it started and finished, with the time zone, so an assistant can line training up against heart-rate data
 - Bottom tabs: Train, Library (exercises), History, Progress, Settings
+- Merge duplicate exercises: in an exercise's editor, "Merge into another exercise" moves all of its logged sets and saved-workout slots to the one you keep, then removes it from the library
 - The **Add Exercise** picker is split by muscle group; groups already in the current workout move to the top, the most recently added first
 - Rep circles: tap = log target reps, tap again = −1, long-press = +1, `＋` adds an extra set
 - **Drop sets**: `↓ drop` (next to `＋`) continues the row of circles after a yellow divider, at a lighter weight set in a small card above the circles (with that weight's plates). `＋` adds another set at the newest drop's weight; `↓ drop` again drops further. Drop sets count toward volume at their own weight

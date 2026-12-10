@@ -854,6 +854,11 @@ textarea {
   text-align: left;
   font-weight: 600;
 }
+.pickeritem.stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
 .pickerfoot {
   display: flex;
   justify-content: space-between;

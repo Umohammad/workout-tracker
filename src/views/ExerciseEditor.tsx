@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { View, useNav } from '../nav'
 import {
   EXERCISE_TYPE_LABELS,
+  MUSCLE_COLORS,
   Exercise,
   ExerciseType,
   Goal,
@@ -12,10 +13,12 @@ import {
   isPerSide,
   perSideChoice,
   supportsPerSide,
+  goalLabel,
   uid,
 } from '../types'
 import { NumField } from '../components'
 import { makeEntry } from '../sessions'
+import { mergeExercise, mergeSummary, mergeTargets } from '../merge'
 
 export default function ExerciseEditor({
   exerciseId,
@@ -48,6 +51,13 @@ export default function ExerciseEditor({
   const [activeSec, setActiveSec] = useState(existing?.goal.kind === 'interval' ? existing.goal.activeSec : 60)
   const [restSec, setRestSec] = useState(existing?.goal.kind === 'interval' ? existing.goal.restSec : 60)
   const [intervals, setIntervals] = useState(existing?.goal.kind === 'interval' ? existing.goal.intervals : 3)
+  const [mergeOpen, setMergeOpen] = useState(false)
+  const [mergeSearch, setMergeSearch] = useState('')
+  const mergeBox = useRef<HTMLDivElement>(null)
+  // The picker opens below the fold on a phone: bring it into view once.
+  useEffect(() => {
+    if (mergeOpen) mergeBox.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [mergeOpen])
 
   // Switching type re-answers the per-side question with that type's default —
   // "Dumbbell" should mean two dumbbells without anyone having to think about it.
@@ -99,6 +109,32 @@ export default function ExerciseEditor({
     }))
     go(back)
   }
+
+  // For two library entries that turned out to be the same movement: this one's
+  // history moves to the other and this one leaves the library.
+  const mergeInto = (into: Exercise) => {
+    if (!existing) return
+    const m = mergeSummary(data, existing.id, into.id)
+    const n = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+    const lines = [
+      `Merge "${existing.name}" into "${into.name}"?`,
+      '',
+      m.sets > 0
+        ? `${n(m.sets, 'logged set')} from ${n(m.sessions, 'workout')} will be counted as "${into.name}".`
+        : `"${existing.name}" has no logged sets, so there is no history to move.`,
+      ...(m.workouts > 0 ? [`${n(m.workouts, 'saved workout')} will use "${into.name}" instead.`] : []),
+      ...(m.sidesDiffer
+        ? [`Heads up: one of these logs weight per side and the other logs the total. The moved sets will be counted the way "${into.name}" counts.`]
+        : []),
+      `"${existing.name}" is then removed from the library. This cannot be undone.`,
+    ]
+    if (!window.confirm(lines.join('\n'))) return
+    update(d => mergeExercise(d, existing.id, into.id))
+    go(back)
+  }
+  const mergeChoices = existing
+    ? mergeTargets(data, existing.id).filter(e => e.name.toLowerCase().includes(mergeSearch.trim().toLowerCase()))
+    : []
 
   return (
     <div className="page">
@@ -186,6 +222,39 @@ export default function ExerciseEditor({
       </div>
 
       <button className="bigbtn finish" onClick={save}>Save</button>
+      {existing && !mergeOpen && (
+        <button className="linkbtn" onClick={() => setMergeOpen(true)}>Merge into another exercise…</button>
+      )}
+      {existing && mergeOpen && (
+        <div className="card picker" ref={mergeBox}>
+          <p className="sub">
+            Pick the exercise to keep. Every set logged as "{existing.name}" moves to it, and "{existing.name}" is
+            removed from the library.
+          </p>
+          <input autoFocus placeholder="Search exercises…" value={mergeSearch} onChange={e => setMergeSearch(e.target.value)} />
+          <div className="pickerlist">
+            {mergeChoices.map(e => (
+              <button key={e.id} className="pickeritem stacked" onClick={() => mergeInto(e)}>
+                <span>
+                  <span className="pickergroup-dot" style={{ background: MUSCLE_COLORS[e.muscleGroup], display: 'inline-block', marginRight: 8 }} />
+                  {e.name}
+                </span>
+                <span className="sub">
+                  {e.muscleGroup} · {EXERCISE_TYPE_LABELS[e.type]} · {goalLabel(e.goal)}
+                </span>
+              </button>
+            ))}
+            {mergeChoices.length === 0 && (
+              <p className="sub">
+                {mergeSearch.trim() ? 'No matches.' : 'No other exercise is logged the same way (reps with reps, timed sets with timed sets).'}
+              </p>
+            )}
+          </div>
+          <div className="pickerfoot">
+            <button className="linkbtn" onClick={() => { setMergeOpen(false); setMergeSearch('') }}>Cancel</button>
+          </div>
+        </div>
+      )}
       {existing && <button className="linkbtn danger" onClick={del}>Delete exercise</button>}
     </div>
   )
