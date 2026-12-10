@@ -71,14 +71,98 @@ export function makeEntry(data: AppData, exerciseId: string): SessionEntry | nul
   }
 }
 
+// The phone's time zone right now, stamped on a session when it starts.
+export function localClock(at = new Date()): { tz?: string; utcOffsetMin: number } {
+  let tz: string | undefined
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+  } catch {}
+  return { ...(tz ? { tz } : {}), utcOffsetMin: -at.getTimezoneOffset() }
+}
+
+// ---------- set timing ----------
+// One row of circles: the main sets of an entry, or one drop.
+export interface SetRow {
+  weight: number
+  reps: (number | null)[]
+  setTimes?: (number | null)[]
+}
+
+function withTimes<T extends SetRow>(row: T, reps: (number | null)[], times: (number | null)[]): T {
+  const { setTimes: _old, ...rest } = row
+  const kept = times.slice(0, reps.length)
+  while (kept.length < reps.length) kept.push(null)
+  // A slot with no reps never keeps a time.
+  const clean = kept.map((t, i) => (reps[i] === null || reps[i] === undefined ? null : t))
+  return (clean.some(t => t !== null) ? { ...rest, reps, setTimes: clean } : { ...rest, reps }) as T
+}
+
+// Sets circle `i` of a row to `next` reps and keeps its timestamp in step.
+// `at` is the moment the set was done (epoch ms), or null when the change is
+// not happening live (editing a finished workout): then nothing is stamped.
+//   empty -> logged     stamps `at`
+//   logged -> logged    a correction: keeps the time the set was first logged
+//   logged -> empty     clears the time
+export function logRep<T extends SetRow>(row: T, i: number, next: number | null, at: number | null): T {
+  if (i < 0 || i >= row.reps.length) return row
+  const was = row.reps[i]
+  const reps = row.reps.map((r, j) => (j === i ? next : r))
+  const times = [...(row.setTimes ?? [])]
+  while (times.length < reps.length) times.push(null)
+  if (next === null) times[i] = null
+  else if (was === null) times[i] = at
+  return withTimes(row, reps, times)
+}
+
+// One more empty circle at the end of a row.
+export function addSetTo<T extends SetRow>(row: T): T {
+  return withTimes(row, [...row.reps, null], row.setTimes ?? [])
+}
+
+// Takes the last circle off a row (callers only do this to an empty one).
+export function removeLastSetFrom<T extends SetRow>(row: T): T {
+  return withTimes(row, row.reps.slice(0, -1), row.setTimes ?? [])
+}
+
+// ---------- names ----------
+// "Chest - Shoulders - Triceps": the muscle groups a session worked, in the
+// order they first came up. Groups with something logged win; before anything
+// is logged it reads off the exercises added so far. '' when there are none.
+export function autoWorkoutName(data: AppData, s: Session): string {
+  const groupsOf = (entries: SessionEntry[]) => {
+    const out: MuscleGroup[] = []
+    for (const en of entries) {
+      const g = data.exercises.find(x => x.id === en.exerciseId)?.muscleGroup
+      if (g && !out.includes(g)) out.push(g)
+    }
+    return out
+  }
+  const done = groupsOf(s.entries.filter(en => segmentsOf(en).some(seg => seg.reps.some(r => r !== null && r > 0))))
+  return (done.length ? done : groupsOf(s.entries)).join(' - ')
+}
+
+// What to call a session on screen: its name, or the muscles it works when the
+// name was left blank.
+export function sessionTitle(data: AppData, s: Session): string {
+  return s.workoutName.trim() || autoWorkoutName(data, s) || 'Workout'
+}
+
+// Finish tapped: stamp the time and, if the name was left blank, name the
+// session after the muscles it worked.
+export function finishSession(data: AppData, s: Session, now = Date.now()): Session {
+  return { ...s, workoutName: sessionTitle(data, s), finished: true, endedAt: now }
+}
+
 // A freeform session: no template behind it, exercises get added as you go.
+// It starts unnamed; see sessionTitle and finishSession.
 export function createEmptySession(): Session {
   return {
     id: uid(),
     workoutId: '',
-    workoutName: 'Freeform Workout',
+    workoutName: '',
     date: todayStr(),
     startedAt: Date.now(),
+    ...localClock(),
     finished: false,
     entries: [],
     notes: '',
@@ -92,6 +176,7 @@ export function createSession(data: AppData, w: Workout): Session {
     workoutName: w.name,
     date: todayStr(),
     startedAt: Date.now(),
+    ...localClock(),
     finished: false,
     entries: w.exerciseIds.map(id => makeEntry(data, id)).filter((e): e is SessionEntry => e !== null),
     notes: '',

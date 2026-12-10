@@ -125,6 +125,10 @@ export interface SessionEntry {
   targetReps: number
   // One slot per set; null = not attempted yet. May grow beyond targetSets (extra sets).
   reps: (number | null)[]
+  // When each set was logged, epoch ms, one slot per slot in `reps` (null = not
+  // logged, or logged with no clock: an edit to a finished workout, or history
+  // from before set timing existed). Written only by logRep in sessions.ts.
+  setTimes?: (number | null)[]
   intervalSpec?: { activeSec: number; restSec: number; intervals: number }
   // Drop sets, in the order they were dropped to. Each drop is a lighter weight
   // with its own circles: several circles at one weight = the same drop done
@@ -138,6 +142,8 @@ export interface SessionEntry {
 export interface DropSet {
   weight: number
   reps: (number | null)[]
+  // Same as SessionEntry.setTimes, for this drop's circles.
+  setTimes?: (number | null)[]
 }
 
 export interface Session {
@@ -145,7 +151,16 @@ export interface Session {
   workoutId: string
   workoutName: string
   date: string // YYYY-MM-DD
-  startedAt: number
+  startedAt: number // epoch ms: when Start was tapped
+  // Epoch ms when Finish was tapped. Absent on unfinished sessions and on
+  // history from before this existed. It is the raw tap: readers decide whether
+  // to trust it (see api/_lib/timeline.ts).
+  endedAt?: number
+  // The phone's clock when the session started: IANA zone ("America/Chicago")
+  // and minutes east of UTC. Epoch times need neither; these let a reader show
+  // local time, and their presence marks a session logged with real clocks.
+  tz?: string
+  utcOffsetMin?: number
   finished: boolean
   entries: SessionEntry[]
   notes: string

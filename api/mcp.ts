@@ -51,6 +51,8 @@ import {
 } from './_lib/plans.js'
 import { MAX_SESSIONS, MAX_WEEKS, sidesFor } from './_lib/report.js'
 import { NO_STORAGE, NOT_SYNCED, NOT_SYNCED_FIX, readStored, type Stored } from './_lib/store.js'
+import { MAX_TIMELINE_SESSIONS, workoutTimeline } from './_lib/timeline.js'
+import { levelsMarkdown } from './_lib/levels.js'
 import type { Exercise } from '../src/types.js'
 
 const READING =
@@ -179,6 +181,27 @@ function buildServer(origin: string, coach: CoachInfo | null): McpServer {
       withData('get_raw_export', s => text(JSON.stringify({ ...freshness(s), data: s.data })))
   )
 
+  server.registerTool(
+    'get_workout_timeline',
+    {
+      title: 'Get timestamped workout timeline',
+      description:
+        'When each workout started and ended and when every set was logged, as timestamps with the time zone marked. ' +
+        'Use it to line training up against other timestamped data, such as heart rate from a watch.',
+      inputSchema: {
+        date: z.string().optional().describe('One day, YYYY-MM-DD (the phone\'s local date)'),
+        from: z.string().optional().describe('First day of a range, YYYY-MM-DD'),
+        to: z.string().optional().describe('Last day of a range, YYYY-MM-DD'),
+        sessions: z.number().int().min(1).max(MAX_TIMELINE_SESSIONS).optional().describe('Most recent workouts to return when no date is given (default 5)'),
+      },
+      annotations: readOnly,
+    },
+    async ({ date, from, to, sessions }) =>
+      withData('get_workout_timeline', s =>
+        text(JSON.stringify({ ...freshness(s), ...workoutTimeline(s.data, { now: new Date(), date, from, to, sessions }) }))
+      )
+  )
+
   // ChatGPT's connectors (and deep research) look for this search/fetch pair.
   server.registerTool(
     'search',
@@ -284,6 +307,19 @@ function buildServer(origin: string, coach: CoachInfo | null): McpServer {
           [section('Queued and in progress', open, 'Nothing is queued.'), ...(include_past ? [section('Recent past plans', past, 'None yet.')] : [])].join('\n\n')
         )
       })
+  )
+
+  server.registerTool(
+    'get_muscle_levels',
+    {
+      title: 'Get muscle levels and consistency',
+      description:
+        "Each muscle group's level (built by hard training volume) and consistency bar (drains while the muscle goes untrained), " +
+        'with which groups are due and which are about to lose progress.',
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    async () => withData('get_muscle_levels', s => text(`${stamp(s)}\n\n${levelsMarkdown(s.data, Date.now())}`))
   )
 
   if (!coach || !canPlan) return server

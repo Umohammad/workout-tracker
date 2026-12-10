@@ -4,13 +4,20 @@ import { useNav } from '../nav'
 import { TimerPresets, useTimer } from '../timer'
 import { LoadStyle, calcPlates, loadStyleFor, nextWeight, plateColor, plateHeight, weightStepFor } from '../plates'
 import {
+  SetRow,
+  addSetTo,
+  autoWorkoutName,
   defaultDropWeight,
   entryRatio,
+  finishSession,
   formatDate,
   lastLogFor,
+  logRep,
   makeEntry,
   pickerGroups,
   ratioColor,
+  removeLastSetFrom,
+  sessionTitle,
   setsSummary,
 } from '../sessions'
 import { EXERCISE_TYPE_LABELS, MUSCLE_COLORS, PlateInv, Session, SessionEntry, goalLabel, sidesFor } from '../types'
@@ -60,6 +67,7 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
   const editingPast = session.finished
   const isFreeform = session.workoutId === ''
   const backTo = editingPast ? ({ name: 'history' } as const) : ({ name: 'home' } as const)
+  const title = sessionTitle(data, session)
 
   const groups = pickerGroups(data, session, search)
 
@@ -80,19 +88,19 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
       }
       return
     }
-    updateSession(s => ({ ...s, finished: true }))
+    update(d => ({ ...d, sessions: d.sessions.map(s => (s.id === sessionId ? finishSession(d, s) : s)) }))
     go({ name: 'home' })
   }
 
   const discard = () => {
-    if (window.confirm(`Discard this ${session.workoutName} session? Everything logged today will be lost.`)) {
+    if (window.confirm(`Discard this ${title} session? Everything logged today will be lost.`)) {
       update(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== sessionId) }))
       go({ name: 'home' })
     }
   }
 
   const deleteFromHistory = () => {
-    if (window.confirm(`Delete this ${session.workoutName} session from ${formatDate(session.date)}? This can't be undone.`)) {
+    if (window.confirm(`Delete this ${title} session from ${formatDate(session.date)}? This can't be undone.`)) {
       update(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== sessionId) }))
       go({ name: 'history' })
     }
@@ -103,7 +111,7 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
       <header className="pagehead">
         <button className="backbtn" onClick={() => go(backTo)}>‹</button>
         <div>
-          <h1>{session.workoutName}</h1>
+          <h1>{title}</h1>
           <div className="sub">{formatDate(session.date)}{editingPast ? ' · finished' : ''}</div>
         </div>
       </header>
@@ -129,7 +137,7 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
           <input
             value={session.workoutName}
             onChange={e => updateSession(s => ({ ...s, workoutName: e.target.value }))}
-            placeholder="e.g. Quick Arms, Hotel Gym…"
+            placeholder={autoWorkoutName(data, session) || 'Leave blank to name it after the muscles worked'}
           />
         </div>
       )}
@@ -244,13 +252,21 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
   // Segment -1 is the main sets; 0, 1, … are the drops in order.
   type Seg = number
   const segReps = (seg: Seg) => (seg < 0 ? entry.reps : drops[seg]?.reps ?? [])
-  const updSeg = (seg: Seg, fn: (d: { weight: number; reps: (number | null)[] }) => { weight: number; reps: (number | null)[] }) =>
+  const updSeg = (seg: Seg, fn: (d: SetRow) => SetRow) =>
     updEntry(en => {
-      if (seg < 0) return { ...en, ...fn({ weight: en.weight, reps: en.reps }) }
+      if (seg < 0) {
+        // The row's own fields are replaced wholesale, so a row that comes back
+        // without setTimes really loses them.
+        const { setTimes, ...rest } = en
+        return { ...rest, ...fn({ weight: en.weight, reps: en.reps, ...(setTimes ? { setTimes } : {}) }) }
+      }
       return { ...en, drops: (en.drops ?? []).map((d, k) => (k === seg ? fn(d) : d)) }
     })
-  const setRep = (seg: Seg, i: number, next: number | null) =>
-    updSeg(seg, d => ({ ...d, reps: d.reps.map((r, j) => (j === i ? next : r)) }))
+  // Every change to a circle goes through here, so every set gets its time.
+  // `at` is when the set was done; it defaults to now. Sets filled in while
+  // editing a finished workout are not happening now, so they get no time.
+  const setRep = (seg: Seg, i: number, next: number | null, at: number = Date.now()) =>
+    updSeg(seg, d => logRep(d, i, next, session.finished ? null : at))
 
   const bumpWeight = (seg: Seg, dir: 1 | -1) =>
     updSeg(seg, d => ({ ...d, weight: nextWeight(d.weight, dir, step, minW) }))
@@ -275,13 +291,13 @@ function ExerciseTile({ session, entry, index }: { session: Session; entry: Sess
     if (v === null) start(s.defaultTimerSec)
   }
 
-  const addSet = (seg: Seg) => updSeg(seg, d => ({ ...d, reps: [...d.reps, null] }))
+  const addSet = (seg: Seg) => updSeg(seg, addSetTo)
   // Main sets keep their target count; a drop keeps at least one circle (✕
   // removes the whole drop).
   const floorOf = (seg: Seg) => (seg < 0 ? entry.targetSets : 1)
   const removeSet = (seg: Seg) =>
     updSeg(seg, d =>
-      d.reps.length > floorOf(seg) && d.reps[d.reps.length - 1] === null ? { ...d, reps: d.reps.slice(0, -1) } : d
+      d.reps.length > floorOf(seg) && d.reps[d.reps.length - 1] === null ? removeLastSetFrom(d) : d
     )
 
   const addDrop = () =>

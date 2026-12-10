@@ -42,8 +42,10 @@ describe('MCP server', () => {
     expect(tools.map(t => t.name).sort()).toEqual([
       'fetch',
       'get_exercise_history',
+      'get_muscle_levels',
       'get_progress_report',
       'get_raw_export',
+      'get_workout_timeline',
       'list_exercises',
       'list_planned_workouts',
       'search',
@@ -119,7 +121,7 @@ describe('MCP server', () => {
       expect(res.status).toBe(200)
       const body = await res.json()
       expect(body.error).toBeUndefined()
-      expect(body.result.tools).toHaveLength(7)
+      expect(body.result.tools).toHaveLength(9)
     }
   })
 })

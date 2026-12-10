@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { AppData, Exercise, Session, SessionEntry, todayStr, uid } from './types'
 import type { CoachInbox, CoachInfo, CoachScope, PlanStatus, PlannedWorkout } from '../api/_lib/plans.js'
 import { pushNow, syncSnapshot } from './sync'
+import { localClock } from './sessions'
 
 // The phone's half of coaching. A coach (an AI assistant holding a coach link)
 // queues planned workouts on the server; nothing can push into a phone, so the
@@ -216,6 +217,7 @@ export function sessionFromPlan(data: AppData, plan: PlannedWorkout, now = Date.
     workoutName: plan.name,
     date: todayStr(),
     startedAt: now,
+    ...localClock(new Date(now)),
     finished: false,
     entries,
     notes: '',
