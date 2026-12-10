@@ -7,6 +7,7 @@ import {
   muscleLevels,
   rulesSummary,
   spanText,
+  xpAmount,
   type LevelMuscle,
   type LevelStatus,
   type MuscleLevel,
@@ -129,8 +130,6 @@ function deadline(m: MuscleLevel, now: number): string {
   return `by ${day} ${at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
 }
 
-const xpText = (x: number) => (x < 1 ? 'under 1' : String(Math.round(x)))
-
 function ago(t: number | null, now: number): string {
   if (t === null) return 'never'
   const h = (now - t) / 3600_000
@@ -142,7 +141,9 @@ function ago(t: number | null, now: number): string {
 
 // ---------- remembered levels, for the level-up marker ----------
 
-const SEEN_KEY = 'workout-tracker-levels-seen'
+// Versioned with the level curve: after a change to what a level costs, the
+// levels remembered under the old curve would read as level-ups or drops.
+const SEEN_KEY = 'workout-tracker-levels-seen-v2'
 
 function readSeen(): Partial<Record<LevelMuscle, number>> {
   try {
@@ -182,19 +183,34 @@ function LevelRing({ m }: { m: MuscleLevel }) {
 }
 
 function Details({ m, now }: { m: MuscleLevel; now: number }) {
-  const { min, max } = LEVEL_RULES.weeklyGuide
+  const last = m.milestones[0]
   return (
     <div className="lvdetail card">
       <strong>{m.muscle}</strong>
       <div>Last trained: {ago(m.lastTrainedAt, now)}</div>
       <div>
-        Last 7 days: {+m.effectiveSets7d.toFixed(1)} hard sets ({m.sets7d} logged)
-        <span className="sub"> · a common guide is {min}–{max} hard sets a week</span>
+        Last 7 days: {+m.effectiveSets7d.toFixed(1)} of {m.weeklyTarget} hard sets ({m.sets7d} logged)
+        {m.weeklyRemaining > 0 ? (
+          <span className="sub"> · {+m.weeklyRemaining.toFixed(1)} to go</span>
+        ) : (
+          <span className="lvbonus"> · target met</span>
+        )}
       </div>
       <div>
         Peak: {Math.round(m.peakXp)} XP
         {m.rebuilding && <span className="lvbonus"> · rebuilding at ×{LEVEL_RULES.rebuildMultiplier} until back to peak</span>}
       </div>
+      {m.milestoneCount > 0 && (
+        <div>
+          Milestones: {m.milestoneCount} (+{Math.round(m.xpFromMilestones)} XP)
+          {last && (
+            <span className="sub">
+              {' '}
+              · latest {last.exercise}, +{+(last.gain * 100).toFixed(1)} %, {ago(last.at, now)}
+            </span>
+          )}
+        </div>
+      )}
       {m.status === 'untrained' ? (
         <div className="sub">Nothing to lose yet: the bar starts with the first set.</div>
       ) : m.status === 'at_floor' ? (
@@ -204,13 +220,13 @@ function Details({ m, now }: { m: MuscleLevel; now: number }) {
         </div>
       ) : m.status === 'decaying' ? (
         <div className="lvwarn">
-          Losing about {xpText(m.xpLossPerDayIfNeglected)} XP a day ({pct(m.lossRatePerDay)}). {Math.round(m.xpLostToDecay)} XP lost so far. Any hard set
+          Losing {xpAmount(m.xpLossPerDayIfNeglected)} a day ({pct(m.lossRatePerDay)}). {Math.round(m.xpLostToDecay)} XP lost so far. Any hard set
           stops the loss; filling the bar ({1 / LEVEL_RULES.barPerSet} hard sets) also resets the rate.
         </div>
       ) : (
         <div className="sub">
           {m.xpLossPerDayIfNeglected > 0
-            ? `If neglected: starts losing about ${xpText(m.xpLossPerDayIfNeglected)} XP a day (${pct(m.nextLossRatePerDay)}) in ${spanText(m.hoursLeft)}.`
+            ? `If neglected: starts losing ${xpAmount(m.xpLossPerDayIfNeglected)} a day (${pct(m.nextLossRatePerDay)}) in ${spanText(m.hoursLeft)}.`
             : `If neglected: the bar empties in ${spanText(m.hoursLeft)}, but it is at its floor and would lose nothing.`}
           {m.xpLostToDecay >= 1 && ` ${Math.round(m.xpLostToDecay)} XP lost to decay so far.`}
         </div>

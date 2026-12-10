@@ -44,7 +44,8 @@ The app imports a single JSON file via **Settings → ⬆ Import backup**. Impor
       "type": "barbell",            // "barbell" | "ezbar" | "dumbbell" | "cable" |
                                     // "landmine" | "calisthenics"
       "muscleGroup": "Legs",        // "Chest" | "Back" | "Shoulders" | "Biceps" | "Triceps" |
-                                    // "Legs" | "Glutes" | "Core" | "Full Body"
+                                    // "Legs" | "Core" | "Full Body" (glute work is Legs;
+                                    // old "Glutes" data is read as Legs)
       "goal": { "kind": "setsreps", "sets": 5, "reps": 5 },
       // or an interval goal:
       // "goal": { "kind": "interval", "activeSec": 45, "restSec": 30, "intervals": 3 },
@@ -216,9 +217,13 @@ Sync is one-way (phone → server), and the last device to upload wins. Use it f
 
 Nothing here is stored: levels are worked out from the log each time, by the same code on the phone and on the server (`api/_lib/levels.ts`, where every number below is a named constant in `LEVEL_RULES`). Change an exercise's muscle group and its whole history moves with it.
 
-**Level** counts hard sets, not pounds. Each set is compared with the best you have shown on that exercise in the last 120 days (estimated max, Epley): at 90 % of it or more the set is worth one effective set, below 50 % nothing, and in between it ramps up steeply, so 100 × 10 when your best is 150 × 10 earns about a quarter of a set. Beating your all-time best adds a bonus. Drop sets earn at least half a set; a timed round earns by its length. In one workout the first 8 effective sets for a muscle count fully, the next 4 at half and the rest at a fifth. One effective set is 10 XP; level 2 costs 100 XP and each level after that costs 25 more than the last. A Full Body exercise gives half a set each to Legs, Back and Glutes and a quarter to Core. A Legs set also gives Glutes half a set, since squats and hinges train both.
+**Level** counts hard sets, not pounds. Each set is compared with the best you have shown on that exercise in the last 120 days (estimated max, Epley): at 85 % of it or more the set is worth one effective set, below 50 % nothing, and in between it ramps up steeply, so 100 × 10 when your best is 150 × 10 earns about a third of a set. Drop sets earn at least half a set; a timed round earns by its length. Returns diminish twice over: in one workout the first 8 effective sets for a muscle count fully, the next 4 at half and the rest at a fifth, and over any 7 days the first 12 count fully, the next 4 at half and the rest at a fifth; a set counts at the lower of the two. One effective set is 10 XP; level 2 costs 200 XP and each level after that costs 40 more than the last. Glute work counts as Legs. A Full Body exercise gives three quarters of a set to Legs, half to Back and a quarter to Core.
 
-**Consistency bar.** About two hard sets fill it and it drains to empty in 7 days. Once it is empty the muscle loses XP every day: 0.5 % a day for the first week, 1 % for the second, 1.5 % after that. It never falls below half of that muscle's best-ever XP, and while it is below its best, training earns 1.5× until it is back. The home screen warns when a muscle has two days or less left, and the Train tab shows a dot when one is under a day or already losing XP.
+**Weekly target.** Each muscle has a target of hard sets a week (Chest and Back 6, Shoulders 5, Biceps and Triceps 4, Legs 8, Core 3). The Train tab and the coach show how far the last 7 days are from it.
+
+**Milestones** reward getting stronger, not just showing up. For each lift, the average estimated max of your first two full working sets (3–15 reps, warm-ups left out) in a finished workout is compared with that lift's baseline. Beat it by 3.5 % or more, then beat it by that much again in a later workout within 56 days (within 2 % of the first), and the muscle gets +20 XP and the lift a new baseline. Full Body lifts count toward Legs. Workouts are only compared like with like (how many sets for the muscle came before, or untimed history with untimed history). At most one milestone per muscle every 28 days, and none while it is rebuilding lost XP.
+
+**Consistency bar.** About two hard sets fill it and it drains to empty in 7 days. Once it is empty the muscle loses XP every day: 0.5 % a day for the first week, 0.75 % for the second, 1 % after that, but never more than 10 XP a day. It never falls below half of that muscle's best-ever XP, and while it is below its best, training earns 1.5× until it is back. The home screen warns when a muscle has two days or less left, and the Train tab shows a dot when one is under a day or already losing XP.
 
 A coach sees the same numbers through `get_muscle_levels`.
 

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import { AppData } from './types'
+import { AppData, withCurrentGroups } from './types'
 import { defaultSettings, seedData } from './seed'
 
 const KEY = 'workout-tracker-v1'
@@ -14,7 +14,7 @@ export function loadData(): AppData {
     parsed.sessions ||= []
     parsed.workouts ||= []
     parsed.exercises ||= []
-    return parsed
+    return withCurrentGroups(parsed)
   } catch {
     return seedData()
   }

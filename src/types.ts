@@ -9,10 +9,28 @@ export const EXERCISE_TYPE_LABELS: Record<ExerciseType, string> = {
   calisthenics: 'Calisthenics',
 }
 
+// Glutes is part of Legs: squats, hinges and lunges train both, and a separate
+// group only split the same sets in two.
 export const MUSCLE_GROUPS = [
-  'Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Glutes', 'Core', 'Full Body',
+  'Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core', 'Full Body',
 ] as const
 export type MuscleGroup = (typeof MUSCLE_GROUPS)[number]
+
+// Groups that were merged into another, as stored in older data.
+const MERGED_GROUPS: Record<string, MuscleGroup> = { Glutes: 'Legs' }
+
+// A stored group as it reads today: a merged one becomes the group it joined.
+export function currentMuscleGroup<T>(g: T): T | MuscleGroup {
+  return typeof g === 'string' && Object.prototype.hasOwnProperty.call(MERGED_GROUPS, g) ? MERGED_GROUPS[g] : g
+}
+
+// Data from before a merge (local storage, a backup, the server's copy) with
+// its exercises moved to the group they belong to now. Returns the same object
+// when nothing needed moving.
+export function withCurrentGroups<D extends { exercises: Exercise[] }>(data: D): D {
+  if (!Array.isArray(data.exercises) || !data.exercises.some(e => e && currentMuscleGroup(e.muscleGroup) !== e.muscleGroup)) return data
+  return { ...data, exercises: data.exercises.map(e => (e && currentMuscleGroup(e.muscleGroup) !== e.muscleGroup ? { ...e, muscleGroup: currentMuscleGroup(e.muscleGroup) as MuscleGroup } : e)) }
+}
 
 // One colour per group so a muscle reads the same in every chart and legend.
 export const MUSCLE_COLORS: Record<MuscleGroup, string> = {
@@ -22,7 +40,6 @@ export const MUSCLE_COLORS: Record<MuscleGroup, string> = {
   Biceps: '#a855f7',
   Triceps: '#ec4899',
   Legs: '#4ade80',
-  Glutes: '#14b8a6',
   Core: '#eab308',
   'Full Body': '#94a3b8',
 }

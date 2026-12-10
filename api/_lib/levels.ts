@@ -8,21 +8,28 @@
 // and a coach always see the same numbers, and there is nothing to migrate or
 // to get out of step. That also means every rule lives in LEVEL_RULES below:
 // change a constant and all of history is re-scored with it.
-import type { AppData, Exercise, Session, SessionEntry } from '../../src/types.js'
+//
+// XP comes from two places:
+// - training: every hard set, judged against your own recent best on that
+//   exercise, with diminishing returns per workout and per week;
+// - milestones: a confirmed strength gain on a lift (beaten, then repeated), a
+//   small bonus on top, at most one per muscle a month.
+import { currentMuscleGroup, type AppData, type Exercise, type Session, type SessionEntry } from '../../src/types.js'
 
-export const LEVEL_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Glutes', 'Core'] as const
+export const LEVEL_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core'] as const
 export type LevelMuscle = (typeof LEVEL_MUSCLES)[number]
+
+interface Band {
+  upTo: number
+  weight: number
+}
 
 export const LEVEL_RULES = {
   // An exercise counts toward its own muscle group in full. 'Full Body' has no
-  // row of its own, so it is shared out: a deadlift is mostly legs, back and
-  // glutes, with the core bracing.
-  fullBody: { Legs: 0.5, Back: 0.5, Glutes: 0.5, Core: 0.25 } as Partial<Record<LevelMuscle, number>>,
-  // Muscles a group's exercises also train hard, on top of full credit to the
-  // group itself: primary group → { other group: share of each set's credit }.
-  // Squats and RDLs are logged as Legs but are among the best glute work there
-  // is; without this the Glutes row could never move for most libraries.
-  secondary: { Legs: { Glutes: 0.5 } } as Partial<Record<LevelMuscle, Partial<Record<LevelMuscle, number>>>>,
+  // row of its own, so it is shared out: a deadlift is mostly a lower-body
+  // hinge (Legs includes glutes and hamstrings), with the back holding the bar
+  // and the core bracing.
+  fullBody: { Legs: 0.75, Back: 0.5, Core: 0.25 } as Partial<Record<LevelMuscle, number>>,
 
   // ---- effort credit per set, in "effective sets" ----
   // Estimated max (Epley): load × (1 + reps / 30), reps capped so a set of 40
@@ -35,7 +42,7 @@ export const LEVEL_RULES = {
   // Any other exercise logged at weight 0 is compared on reps alone, and only
   // with its own earlier weight-0 sets: a forgotten weight must neither look
   // like a feeble set next to weighted history nor make the next weighted
-  // session look like a huge PR.
+  // session look like a huge jump.
   bodyweight: { lb: 150, kg: 70 },
   // The best you have shown on an exercise within this many days sets the bar a
   // set is measured against (with the best so far in the current session, so
@@ -43,32 +50,65 @@ export const LEVEL_RULES = {
   // lets it relax instead of punishing the comeback forever.
   referenceDays: 120,
   // r = set estimate / reference. Nothing below `zeroAt`, full credit from
-  // `fullAt`, a curve (power `exponent`) in between, so warm-ups earn little.
-  curve: { zeroAt: 0.5, fullAt: 0.9, exponent: 1.5 },
-  // Beating your earlier all-time best: + (estimate / best − 1) × perUnit, at most `max`.
-  prBonus: { perUnit: 5, max: 0.5 },
+  // `fullAt` (a few reps short of your best is still a hard set), a curve
+  // (power `exponent`) in between, so warm-ups earn little.
+  curve: { zeroAt: 0.5, fullAt: 0.85, exponent: 1.5 },
   // Drop sets are taken past failure at a lighter weight: never less than this.
   dropSetMin: 0.5,
   // Interval rounds (planks and the like): activeSec / baseSec, clamped.
   interval: { baseSec: 45, min: 0.4, max: 1.2 },
 
-  // ---- per session, per muscle: diminishing returns on the running total ----
-  // The first 8 effective sets count fully, the next 4 at half, the rest at a
-  // fifth. Past ~10 hard sets in one go the extra sets are mostly junk volume,
-  // and it rewards spreading the work across the week.
-  diminishing: [
+  // ---- diminishing returns, per muscle ----
+  // A set's credit counts at the lower of two weights: where it falls in this
+  // workout's running total for the muscle, and in the last 7 days' total.
+  // Past ~8–12 hard sets in one go, or ~12–16 in a week, extra sets are mostly
+  // junk volume; it rewards spreading the work out.
+  perSession: [
     { upTo: 8, weight: 1 },
     { upTo: 12, weight: 0.5 },
     { upTo: Infinity, weight: 0.2 },
-  ],
+  ] as Band[],
+  perWeek: [
+    { upTo: 12, weight: 1 },
+    { upTo: 16, weight: 0.5 },
+    { upTo: Infinity, weight: 0.2 },
+  ] as Band[],
+  // Hard sets a week to aim for: enough to keep progressing for most lifters,
+  // scaled to the muscle's size. Legs covers quads, hamstrings and glutes.
+  weeklyTarget: { Chest: 6, Back: 6, Shoulders: 5, Biceps: 4, Triceps: 4, Legs: 8, Core: 3 } as Record<LevelMuscle, number>,
 
   // ---- XP and levels ----
   xpPerSet: 10,
-  // Muscle memory: XP regained below your all-time peak counts this much more.
+  // Muscle memory: training XP regained below your all-time peak counts this much more.
   rebuildMultiplier: 1.5,
   // Level n → n + 1 costs levelBase + levelStep × (n − 1).
-  levelBase: 100,
-  levelStep: 25,
+  levelBase: 200,
+  levelStep: 40,
+
+  // ---- milestones: a confirmed strength gain ----
+  // Each workout's first `setsCompared` working sets on a lift (reps in
+  // `reps`, estimate with reps capped at `repCap`) are averaged. The first
+  // `baselineSessions` such workouts set a baseline; after that, an average
+  // at least `minGain` above it is a candidate, and it counts once a later
+  // workout within `confirmDays` repeats it (to `confirmTolerance`). The
+  // muscle then gets `xp`, if it is at its peak (not rebuilding) and had no
+  // milestone in the last `cooldownDays`.
+  // Lifts are only compared at a similar point in the workout: by how many
+  // sets for the same muscle came before (0–2, 3–5, 6+), known when the sets
+  // were timed; untimed history is compared only with itself.
+  milestone: {
+    xp: 20,
+    setsCompared: 2,
+    reps: { min: 3, max: 15 },
+    repCap: 12,
+    baselineSessions: 2,
+    minGain: 0.035,
+    confirmDays: 56,
+    confirmTolerance: 0.98,
+    cooldownDays: 28,
+    fatigueSetsPerStep: 3,
+    fatigueSteps: 3,
+  },
 
   // ---- consistency bar, 0 to 1 ----
   // Each set adds credit × barPerSet (before diminishing returns): two hard sets fill it.
@@ -84,22 +124,28 @@ export const LEVEL_RULES = {
   // ---- decay: the XP cost of an empty bar ----
   // XP lost per day, compounding, by how long the bar has been empty in total
   // since it was last full. One token set does not reset that clock; filling
-  // the bar does.
+  // the bar does. Never more than `decayMaxPerDay` XP a day (one hard set), so
+  // a high level erodes steadily rather than collapsing.
   decay: [
     { untilDay: 7, perDay: 0.005 },
-    { untilDay: 14, perDay: 0.01 },
-    { untilDay: Infinity, perDay: 0.015 },
+    { untilDay: 14, perDay: 0.0075 },
+    { untilDay: Infinity, perDay: 0.01 },
   ],
+  decayMaxPerDay: 10,
   // XP never drops below this share of the muscle's all-time peak.
   floorOfPeak: 0.5,
-
-  // Shown next to the weekly hard-set count: the common hypertrophy guide.
-  weeklyGuide: { min: 10, max: 20 },
 }
 
 // at_floor: the bar is empty but XP is already down to its floor, so nothing
 // more is being lost. Calm, not urgent: training it rebuilds at the bonus rate.
 export type LevelStatus = 'fresh' | 'ready' | 'due' | 'at_risk' | 'decaying' | 'at_floor' | 'untrained'
+
+export interface Milestone {
+  at: number // epoch ms
+  exercise: string
+  gain: number // 0.05 = the lift's baseline went up 5 %
+  xp: number
+}
 
 export interface MuscleLevel {
   muscle: LevelMuscle
@@ -111,22 +157,32 @@ export interface MuscleLevel {
   progress: number // 0–1 toward the next level
   peakXp: number
   rebuilding: boolean // below peak: the rebuild bonus applies
+  // Where the XP came from, all-time and before decay: sets, the rebuild bonus
+  // on them, and milestones.
+  xpFromTraining: number
+  xpFromRebuild: number
+  xpFromMilestones: number
   bar: number // 0–1
   hoursLeft: number // until the bar is empty (0 when empty or untrained)
   status: LevelStatus
   lastTrainedAt: number | null // epoch ms
   effectiveSets7d: number // after diminishing returns
   sets7d: number // logged sets that touched this muscle
-  lossRatePerDay: number // 0–1, while decaying and above the floor
+  weeklyTarget: number // hard sets a week to aim for
+  weeklyRemaining: number // to reach it, counting the last 7 days
+  lossRatePerDay: number // share of XP lost a day, while decaying and above the floor
   atFloor: boolean
   xpLostToDecay: number // all-time
   // When XP loss starts (the bar empties): in the future, or when it did start
   // if it is decaying now. Null when untrained.
   decayStartsAt: number | null
   neglectDays: number // days empty since the bar was last full
-  // The rate it would lose at the next time the bar is empty, and in XP a day now.
+  // What it loses a day the next time the bar is empty (or now, if it is): as
+  // a share of XP, and in XP.
   nextLossRatePerDay: number
   xpLossPerDayIfNeglected: number
+  milestones: Milestone[] // most recent first, at most RECENT_MILESTONES
+  milestoneCount: number // all-time
 }
 
 export interface MuscleLevelsResult {
@@ -134,6 +190,8 @@ export interface MuscleLevelsResult {
   muscles: MuscleLevel[]
   attention: MuscleLevel[] // losing XP, or alertHours or less left, most urgent first (never at_floor)
 }
+
+export const RECENT_MILESTONES = 5
 
 const HOUR = 3600 * 1000
 const DAY = 24 * HOUR
@@ -149,13 +207,8 @@ export function curveCredit(r: number): number {
   return Math.pow((r - zeroAt) / (fullAt - zeroAt), exponent)
 }
 
-export function estimatedMax(load: number, reps: number): number {
-  return load * (1 + Math.min(reps, LEVEL_RULES.epleyRepCap) / LEVEL_RULES.epleyDivisor)
-}
-
-export function prBonus(estimate: number, earlierBest: number): number {
-  if (!(earlierBest > 0) || !(estimate > earlierBest)) return 0
-  return Math.min(LEVEL_RULES.prBonus.max, (estimate / earlierBest - 1) * LEVEL_RULES.prBonus.perUnit)
+export function estimatedMax(load: number, reps: number, repCap = LEVEL_RULES.epleyRepCap): number {
+  return load * (1 + Math.min(reps, repCap) / LEVEL_RULES.epleyDivisor)
 }
 
 export function intervalBase(activeSec: number): number {
@@ -164,6 +217,8 @@ export function intervalBase(activeSec: number): number {
   return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min
 }
 
+export const levelCost = (level: number) => LEVEL_RULES.levelBase + LEVEL_RULES.levelStep * (level - 1)
+
 // Total XP needed to reach `level` from level 1 with 0 XP.
 export function xpForLevelStart(level: number): number {
   const n = level - 1
@@ -171,27 +226,32 @@ export function xpForLevelStart(level: number): number {
 }
 
 export function levelFor(xp: number): { level: number; into: number; cost: number } {
+  // NaN or Infinity would never leave the loop.
+  if (!Number.isFinite(xp) || xp < 0) xp = 0
   let level = 1
   let start = 0
   for (;;) {
-    const cost = LEVEL_RULES.levelBase + LEVEL_RULES.levelStep * (level - 1)
+    const cost = levelCost(level)
     if (xp < start + cost) return { level, into: Math.max(0, xp - start), cost }
     start += cost
     level++
   }
 }
 
-// Effective sets for `credit` more on top of `before` already done this session.
-export function diminished(before: number, credit: number): number {
+// Effective sets for `credit` more, on top of `session` already done for the
+// muscle this workout and `week` in the last 7 days: each slice counts at the
+// lower of the two band weights it falls in.
+export function diminished(session: number, week: number, credit: number): number {
+  const { perSession, perWeek } = LEVEL_RULES
   let out = 0
-  let at = before
   let left = credit
-  for (const band of LEVEL_RULES.diminishing) {
-    if (left <= 0) break
-    if (at >= band.upTo) continue
-    const take = Math.min(left, band.upTo - at)
-    out += take * band.weight
-    at += take
+  while (left > 1e-12) {
+    const s = perSession.find(b => session < b.upTo)!
+    const w = perWeek.find(b => week < b.upTo)!
+    const take = Math.min(left, s.upTo - session, w.upTo - week)
+    out += take * Math.min(s.weight, w.weight)
+    session += take
+    week += take
     left -= take
   }
   return out
@@ -200,6 +260,16 @@ export function diminished(before: number, credit: number): number {
 export function decayRate(neglectDays: number): number {
   for (const t of LEVEL_RULES.decay) if (neglectDays < t.untilDay) return t.perDay
   return LEVEL_RULES.decay[LEVEL_RULES.decay.length - 1].perDay
+}
+
+// The continuous rate equal to losing `perDay` a day, compounding.
+const continuous = (perDay: number) => -Math.log1p(-perDay)
+
+// What a day of decay costs at `xp`, for the words: the tier's rate, the cap,
+// or what is left above the floor, whichever is least.
+export function dailyLoss(xp: number, floor: number, neglectDays: number): number {
+  if (!(xp > floor)) return 0
+  return Math.min(xp - floor, LEVEL_RULES.decayMaxPerDay, decayRate(neglectDays) * xp)
 }
 
 // ---------- per-muscle state and its exact evolution over time ----------
@@ -213,6 +283,10 @@ export interface MuscleState {
   lost: number
   emptySince: number | null
   lastTrainedAt: number | null
+  fromTraining: number
+  fromRebuild: number
+  fromMilestones: number
+  milestones: Milestone[] // oldest first
 }
 
 export const freshState = (): MuscleState => ({
@@ -224,12 +298,36 @@ export const freshState = (): MuscleState => ({
   lost: 0,
   emptySince: null,
   lastTrainedAt: null,
+  fromTraining: 0,
+  fromRebuild: 0,
+  fromMilestones: 0,
+  milestones: [],
 })
+
+// XP after `days` of decay in one tier. The loss per day is k·xp (compounding
+// `perDay`), but never more than decayMaxPerDay, and XP stops at the floor:
+// a straight line down to the knee where k·xp equals the cap, then an
+// exponential.
+function decayed(xp: number, floor: number, perDay: number, days: number): number {
+  if (!(xp > floor)) return xp
+  const k = continuous(perDay)
+  const cap = LEVEL_RULES.decayMaxPerDay
+  const knee = Math.max(floor, cap / k)
+  let x = xp
+  let left = days
+  if (x > knee) {
+    const dt = Math.min(left, (x - knee) / cap)
+    x -= cap * dt
+    left -= dt
+  }
+  if (left > 0 && x > floor) x = Math.max(floor, x * Math.exp(-k * left))
+  return x
+}
 
 // Moves a muscle from `from` to `to` with no training in between: the bar
 // drains, and once it is empty XP decays through the tiers. Integrated exactly
-// (the moment the bar empties, the tier boundaries), so advancing in one step
-// or many gives the same answer.
+// (the moment the bar empties, the tier boundaries, the cap), so advancing in
+// one step or many gives the same answer.
 export function advance(st: MuscleState, from: number, to: number): MuscleState {
   if (!st.trained || !(to > from)) return st
   const s = { ...st }
@@ -250,11 +348,9 @@ export function advance(st: MuscleState, from: number, to: number): MuscleState 
   while (days > 1e-12) {
     const tier = LEVEL_RULES.decay.find(d => s.neglectDays < d.untilDay) ?? LEVEL_RULES.decay[LEVEL_RULES.decay.length - 1]
     const span = Math.min(days, tier.untilDay - s.neglectDays)
-    if (s.xp > floor) {
-      const next = Math.max(floor, s.xp * Math.pow(1 - tier.perDay, span))
-      s.lost += s.xp - next
-      s.xp = next
-    }
+    const next = decayed(s.xp, floor, tier.perDay, span)
+    s.lost += s.xp - next
+    s.xp = next
     s.neglectDays += span
     days -= span
   }
@@ -267,19 +363,13 @@ export function train(st: MuscleState, at: number, effective: number, credit: nu
   // A set that earned nothing (a light warm-up) is not training the muscle.
   if (!(credit > 0) && !(effective > 0)) return st
   const s = { ...st, trained: true, lastTrainedAt: at }
-  let gain = effective * LEVEL_RULES.xpPerSet
-  if (gain > 0 && s.xp < s.peak) {
-    const need = s.peak - s.xp
-    const boosted = gain * LEVEL_RULES.rebuildMultiplier
-    if (boosted <= need) {
-      s.xp += boosted
-      gain = 0
-    } else {
-      s.xp = s.peak
-      gain -= need / LEVEL_RULES.rebuildMultiplier
-    }
-  }
-  s.xp += gain
+  const base = effective * LEVEL_RULES.xpPerSet
+  // Below the peak each XP counts ×rebuildMultiplier, until back at the peak.
+  const rebuilt = s.xp < s.peak ? Math.min(base, (s.peak - s.xp) / LEVEL_RULES.rebuildMultiplier) : 0
+  const bonus = rebuilt * (LEVEL_RULES.rebuildMultiplier - 1)
+  s.xp += base + bonus
+  s.fromTraining += base
+  s.fromRebuild += bonus
   if (s.xp > s.peak) s.peak = s.xp
   if (credit > 0) {
     s.bar = Math.min(1, s.bar + credit * LEVEL_RULES.barPerSet)
@@ -289,6 +379,21 @@ export function train(st: MuscleState, at: number, effective: number, credit: nu
     }
     s.emptySince = null
   }
+  return s
+}
+
+// A confirmed strength gain: the bonus, if the muscle is at its peak (XP lost
+// to a layoff is rebuilt by training, not by milestones) and had none within
+// the cooldown.
+export function milestone(st: MuscleState, at: number, exercise: string, gain: number): MuscleState {
+  const R = LEVEL_RULES.milestone
+  if (!st.trained || st.xp < st.peak - 1e-9) return st
+  const last = st.milestones[st.milestones.length - 1]
+  if (last && at - last.at < R.cooldownDays * DAY) return st
+  const s = { ...st, milestones: [...st.milestones, { at, exercise, gain, xp: R.xp }] }
+  s.xp += R.xp
+  s.fromMilestones += R.xp
+  s.peak = Math.max(s.peak, s.xp)
   return s
 }
 
@@ -315,6 +420,7 @@ export function sessionMoment(s: Session): number | null {
 
 interface LoggedSet {
   t: number
+  timed: boolean // t is the set's own logged time, not the session's
   order: number
   exerciseId: string
   kind: 'set' | 'drop' | 'round'
@@ -323,23 +429,20 @@ interface LoggedSet {
   activeSec: number
 }
 
-interface SetEvent {
-  t: number
-  order: number
-  muscle: LevelMuscle
-  credit: number // before diminishing returns
-  effective: number // after
-}
+export type LevelEvent =
+  | { kind: 'set'; t: number; order: number; muscle: LevelMuscle; credit: number; effective: number }
+  | { kind: 'milestone'; t: number; order: number; muscle: LevelMuscle; exercise: string; gain: number }
 
+// The muscles an exercise trains, with the share of each set's credit.
 export function musclesFor(ex: Pick<Exercise, 'muscleGroup'>): [LevelMuscle, number][] {
-  if (ex.muscleGroup === 'Full Body') return Object.entries(LEVEL_RULES.fullBody) as [LevelMuscle, number][]
-  if (!(LEVEL_MUSCLES as readonly string[]).includes(ex.muscleGroup)) return []
-  const g = ex.muscleGroup as LevelMuscle
-  const extra = Object.entries(LEVEL_RULES.secondary[g] ?? {}) as [LevelMuscle, number][]
-  return [[g, 1], ...extra.filter(([m]) => m !== g)]
+  const g: string = currentMuscleGroup(ex.muscleGroup)
+  if (g === 'Full Body') return Object.entries(LEVEL_RULES.fullBody) as [LevelMuscle, number][]
+  return isLevelMuscle(g) ? [[g, 1]] : []
 }
 
-function setsOf(s: Session, sessionAt: number, ex: Exercise, en: SessionEntry, now: number, counter: { n: number }): LoggedSet[] {
+const isLevelMuscle = (g: unknown): g is LevelMuscle => (LEVEL_MUSCLES as readonly unknown[]).includes(g)
+
+function setsOf(sessionAt: number, ex: Exercise, en: SessionEntry, now: number, counter: { n: number }): LoggedSet[] {
   const out: LoggedSet[] = []
   const interval = en.goalKind === 'interval'
   const goalSec = ex.goal && ex.goal.kind === 'interval' ? ex.goal.activeSec : undefined
@@ -351,9 +454,10 @@ function setsOf(s: Session, sessionAt: number, ex: Exercise, en: SessionEntry, n
       const order = counter.n++
       if (!finite(r) || r <= 0) return
       const st = Array.isArray(times) ? times[i] : null
-      const t = finite(st) && st >= sessionAt - 12 * HOUR && st <= sessionAt + PLAUSIBLE ? st : sessionAt
+      const timed = finite(st) && st >= sessionAt - 12 * HOUR && st <= sessionAt + PLAUSIBLE
+      const t = timed ? st : sessionAt
       if (t > now) return
-      out.push({ t, order, exerciseId: ex.id, kind: interval ? 'round' : drop ? 'drop' : 'set', weight: w, reps: r, activeSec })
+      out.push({ t, timed, order, exerciseId: ex.id, kind: interval ? 'round' : drop ? 'drop' : 'set', weight: w, reps: r, activeSec })
     })
   }
   row(en.weight, en.reps, en.setTimes, false)
@@ -361,11 +465,18 @@ function setsOf(s: Session, sessionAt: number, ex: Exercise, en: SessionEntry, n
   return out
 }
 
-// One per exercise and track (see trackOf): the best per earlier session, for
-// the rolling reference, and the all-time best, for the PR bonus.
-interface History {
+// Per exercise and track (see trackOf): the best per earlier session, for the
+// rolling reference, and the strength line per point in the workout, for
+// milestones.
+interface TrackHistory {
   bests: { t: number; best: number }[]
-  allTime: number
+  strength: Map<string, StrengthLine>
+}
+
+interface StrengthLine {
+  sessions: number
+  baseline: number
+  pending: { value: number; at: number } | null
 }
 
 function windowBest(list: { t: number; best: number }[], since: number): number {
@@ -374,11 +485,65 @@ function windowBest(list: { t: number; best: number }[], since: number): number 
   return b
 }
 
-// Every set in the log up to `now`, scored and split by muscle.
-export function scoredEvents(data: AppData, now: number): SetEvent[] {
+// Credit for one muscle in the 7 days up to a moment. Sets arrive almost in
+// time order (sessions by start, sets in order within one), but a session left
+// open can log sets after the next one starts, so the total is summed over the
+// window rather than kept running. Sets far older than anything still to come
+// are dropped.
+const WEEK = 7 * DAY
+const LATE = 2 * DAY // a set can be logged up to 36 h after its session started
+class WeekWindow {
+  private items: { t: number; credit: number }[] = []
+  private latest = -Infinity
+  before(t: number): number {
+    if (t > this.latest) {
+      this.latest = t
+      let drop = 0
+      while (drop < this.items.length && this.items[drop].t <= t - WEEK - LATE) drop++
+      if (drop) this.items.splice(0, drop)
+    }
+    let sum = 0
+    for (const x of this.items) if (x.t > t - WEEK && x.t <= t) sum += x.credit
+    return sum
+  }
+  add(t: number, credit: number) {
+    this.items.push({ t, credit })
+  }
+}
+
+// A lift's strength line moves on one workout's average of its first working
+// sets. Returns the gain when this workout confirms a new level, else null.
+function strengthStep(line: StrengthLine, value: number, at: number): number | null {
+  const R = LEVEL_RULES.milestone
+  const window = R.confirmDays * DAY
+  let gain: number | null = null
+  if (line.sessions < R.baselineSessions) {
+    line.baseline = Math.max(line.baseline, value)
+    line.pending = null
+  } else if (value >= line.baseline * (1 + R.minGain)) {
+    const p = line.pending
+    if (p && at > p.at && at - p.at <= window && value >= p.value * R.confirmTolerance) {
+      const before = line.baseline
+      line.baseline = Math.max(before, Math.min(value, p.value))
+      line.pending = null
+      gain = line.baseline / before - 1
+    } else {
+      line.pending = { value, at }
+    }
+  } else if (line.pending && at - line.pending.at > window) {
+    line.pending = null
+  }
+  line.sessions++
+  return gain
+}
+
+// Every set in the log up to `now`, scored and split by muscle, plus the
+// milestones the log has earned, in time order.
+export function scoredEvents(data: AppData, now: number): LevelEvent[] {
   const exercises = new Map<string, Exercise>()
   for (const e of Array.isArray(data?.exercises) ? data.exercises : []) if (e && typeof e.id === 'string') exercises.set(e.id, e)
   const bw = data?.settings?.unit === 'kg' ? LEVEL_RULES.bodyweight.kg : LEVEL_RULES.bodyweight.lb
+  const M = LEVEL_RULES.milestone
 
   // The same session twice in the array (a sync or import glitch) counts once;
   // the first copy wins. Sessions without an id are all kept.
@@ -395,8 +560,9 @@ export function scoredEvents(data: AppData, now: number): SetEvent[] {
     .filter((x): x is { s: Session; at: number } => x.at !== null && x.at <= now)
     .sort((a, b) => a.at - b.at)
 
-  const history = new Map<string, History>()
-  const events: SetEvent[] = []
+  const history = new Map<string, TrackHistory>()
+  const weeks = new Map<LevelMuscle, WeekWindow>(LEVEL_MUSCLES.map(m => [m, new WeekWindow()]))
+  const events: LevelEvent[] = []
   const counter = { n: 0 }
 
   for (const { s, at } of sessions) {
@@ -404,21 +570,19 @@ export function scoredEvents(data: AppData, now: number): SetEvent[] {
     for (const en of s.entries) {
       const ex = en && exercises.get(en.exerciseId)
       if (!ex || musclesFor(ex).length === 0) continue
-      sets.push(...setsOf(s, at, ex, en, now, counter))
+      sets.push(...setsOf(at, ex, en, now, counter))
     }
     if (sets.length === 0) continue
 
     const ex = (x: LoggedSet) => exercises.get(x.exerciseId)!
+    const calisthenics = (x: LoggedSet) => ex(x).type === 'calisthenics'
     // Weighted and unweighted work on a loaded exercise are kept apart, and so
     // are interval rounds: each is only ever compared with its own kind.
     const trackOf = (x: LoggedSet) =>
-      x.exerciseId + (x.kind === 'round' ? (x.weight > 0 ? '|round-w' : '|round-0') : ex(x).type === 'calisthenics' ? '|bw' : x.weight > 0 ? '|w' : '|0')
+      x.exerciseId + (x.kind === 'round' ? (x.weight > 0 ? '|round-w' : '|round-0') : calisthenics(x) ? '|bw' : x.weight > 0 ? '|w' : '|0')
+    const loadOf = (x: LoggedSet) => (calisthenics(x) ? bw + x.weight : x.weight > 0 ? x.weight : 1)
     // What a set is measured by: estimated max, or for rounds the weight.
-    const scoreOf = (x: LoggedSet) => {
-      if (x.kind === 'round') return x.weight
-      if (ex(x).type === 'calisthenics') return estimatedMax(bw + x.weight, x.reps)
-      return estimatedMax(x.weight > 0 ? x.weight : 1, x.reps)
-    }
+    const scoreOf = (x: LoggedSet) => (x.kind === 'round' ? x.weight : estimatedMax(loadOf(x), x.reps))
 
     const since = at - LEVEL_RULES.referenceDays * DAY
     // The best so far this session, per track, up to and including the set
@@ -430,35 +594,68 @@ export function scoredEvents(data: AppData, now: number): SetEvent[] {
       const score = scoreOf(x)
       const running = Math.max(sessionBest.get(track) ?? 0, score)
       sessionBest.set(track, running)
-      const h = history.get(track)
-      const ref = Math.max(h ? windowBest(h.bests, since) : 0, running)
+      const ref = Math.max(windowBest(history.get(track)?.bests ?? [], since), running)
       if (x.kind === 'round') {
         const c = intervalBase(x.activeSec)
         return x.weight > 0 && ref > 0 ? c * curveCredit(score / ref) : c
       }
-      let c = ref > 0 ? curveCredit(score / ref) : 0
-      c += prBonus(score, h?.allTime ?? 0)
-      if (x.kind === 'drop') c = Math.max(c, LEVEL_RULES.dropSetMin)
-      return c
+      const c = ref > 0 ? curveCredit(score / ref) : 0
+      return x.kind === 'drop' ? Math.max(c, LEVEL_RULES.dropSetMin) : c
     }
+
+    // Milestone candidates: each track's first working sets this workout, and
+    // where in the workout they came (sets for the same muscle before them).
+    const firstSets = new Map<string, { values: number[]; context: string; muscle: LevelMuscle; name: string }>()
+    const setsBefore = new Map<LevelMuscle, number>()
 
     sets.sort((a, b) => a.t - b.t || a.order - b.order)
     const running = new Map<LevelMuscle, number>()
     for (const x of sets) {
       const credit = creditOf(x)
-      for (const [muscle, share] of musclesFor(ex(x))) {
+      const e = ex(x)
+      const shares = musclesFor(e)
+      // A milestone goes to the muscle with the largest share (Legs, for Full Body).
+      const primary = shares.reduce((a, b) => (b[1] > a[1] ? b : a))[0]
+      // Working sets: real load, a normal rep range, and a full set's credit, so
+      // warm-ups below the reference are left out.
+      const working = x.kind === 'set' && (x.weight > 0 || calisthenics(x)) && x.reps >= M.reps.min && x.reps <= M.reps.max && credit >= 1
+      if (working) {
+        const track = trackOf(x)
+        let c = firstSets.get(track)
+        if (!c) {
+          const before = setsBefore.get(primary) ?? 0
+          const context = x.timed ? String(Math.min(M.fatigueSteps - 1, Math.floor(before / M.fatigueSetsPerStep))) : 'untimed'
+          c = { values: [], context, muscle: primary, name: e.name }
+          firstSets.set(track, c)
+        }
+        if (c.values.length < M.setsCompared) c.values.push(estimatedMax(loadOf(x), x.reps, M.repCap))
+      }
+      for (const [muscle] of shares) setsBefore.set(muscle, (setsBefore.get(muscle) ?? 0) + 1)
+
+      for (const [muscle, share] of shares) {
         const c = credit * share
         const before = running.get(muscle) ?? 0
         running.set(muscle, before + c)
-        events.push({ t: x.t, order: x.order, muscle, credit: c, effective: diminished(before, c) })
+        const week = weeks.get(muscle)!
+        const effective = diminished(before, week.before(x.t), c)
+        week.add(x.t, c)
+        events.push({ kind: 'set', t: x.t, order: x.order, muscle, credit: c, effective })
       }
     }
 
+    const lastT = sets[sets.length - 1].t
     for (const [track, best] of sessionBest) {
-      const h = history.get(track) ?? { bests: [], allTime: 0 }
+      const h = history.get(track) ?? { bests: [], strength: new Map<string, StrengthLine>() }
+      h.bests = h.bests.filter(b => b.t >= since)
       h.bests.push({ t: at, best })
-      h.allTime = Math.max(h.allTime, best)
       history.set(track, h)
+      // Only a finished workout with enough working sets moves the strength line.
+      const c = firstSets.get(track)
+      if (!s.finished || !c || c.values.length < M.setsCompared) continue
+      const line = h.strength.get(c.context) ?? { sessions: 0, baseline: 0, pending: null }
+      h.strength.set(c.context, line)
+      const gain = strengthStep(line, c.values.reduce((a, b) => a + b, 0) / c.values.length, at)
+      if (gain !== null) events.push({ kind: 'milestone', t: lastT, order: counter.n++, muscle: c.muscle, exercise: c.name, gain })
     }
   }
   return events.sort((a, b) => a.t - b.t || a.order - b.order)
@@ -476,24 +673,30 @@ function statusOf(st: MuscleState, hoursLeft: number, atFloor: boolean): LevelSt
 }
 
 export function muscleLevels(data: AppData, now: number): MuscleLevelsResult {
-  let events: SetEvent[] = []
+  let events: LevelEvent[] = []
   try {
     events = scoredEvents(data, now)
   } catch {
     // A malformed log must never take the home screen down: show it as untrained.
     events = []
   }
+  const byMuscle = new Map<LevelMuscle, LevelEvent[]>(LEVEL_MUSCLES.map(m => [m, []]))
+  for (const e of events) byMuscle.get(e.muscle)!.push(e)
   const weekAgo = now - 7 * DAY
+
   const muscles = LEVEL_MUSCLES.map((muscle): MuscleLevel => {
     let st = freshState()
     let t = -Infinity
     let eff7 = 0
     let sets7 = 0
-    for (const e of events) {
-      if (e.muscle !== muscle) continue
+    for (const e of byMuscle.get(muscle)!) {
       if (st.trained) st = advance(st, t, e.t)
+      t = Math.max(t, e.t)
+      if (e.kind === 'milestone') {
+        st = milestone(st, e.t, e.exercise, e.gain)
+        continue
+      }
       st = train(st, e.t, e.effective, e.credit)
-      t = e.t
       if (e.t > weekAgo) {
         eff7 += e.effective
         sets7++
@@ -501,13 +704,13 @@ export function muscleLevels(data: AppData, now: number): MuscleLevelsResult {
     }
     if (st.trained) st = advance(st, t, now)
 
-    const drainHours = LEVEL_RULES.barDays * 24
-    const hoursLeft = st.trained ? st.bar * drainHours : 0
+    const hoursLeft = st.trained ? st.bar * LEVEL_RULES.barDays * 24 : 0
     const floor = LEVEL_RULES.floorOfPeak * st.peak
     const atFloor = st.trained && st.peak > 0 && st.xp <= floor + 1e-9
     const status = statusOf(st, hoursLeft, atFloor)
     const { level, into, cost } = levelFor(st.xp)
-    const nextRate = decayRate(st.neglectDays)
+    const loss = dailyLoss(st.xp, floor, st.neglectDays)
+    const target = LEVEL_RULES.weeklyTarget[muscle]
     return {
       muscle,
       level,
@@ -517,19 +720,26 @@ export function muscleLevels(data: AppData, now: number): MuscleLevelsResult {
       progress: cost > 0 ? into / cost : 0,
       peakXp: st.peak,
       rebuilding: st.xp < st.peak - 1e-6,
+      xpFromTraining: st.fromTraining,
+      xpFromRebuild: st.fromRebuild,
+      xpFromMilestones: st.fromMilestones,
       bar: st.bar,
       hoursLeft,
       status,
       lastTrainedAt: st.lastTrainedAt,
       effectiveSets7d: eff7,
       sets7d: sets7,
-      lossRatePerDay: status === 'decaying' && !atFloor ? nextRate : 0,
+      weeklyTarget: target,
+      weeklyRemaining: Math.max(0, target - eff7),
+      lossRatePerDay: status === 'decaying' && st.xp > 0 ? loss / st.xp : 0,
       atFloor,
       xpLostToDecay: st.lost,
       decayStartsAt: !st.trained ? null : st.bar <= 0 ? st.emptySince : now + hoursLeft * HOUR,
       neglectDays: st.neglectDays,
-      nextLossRatePerDay: nextRate,
-      xpLossPerDayIfNeglected: atFloor ? 0 : Math.min(st.xp - floor, st.xp * nextRate),
+      nextLossRatePerDay: st.xp > 0 ? loss / st.xp : 0,
+      xpLossPerDayIfNeglected: loss,
+      milestones: st.milestones.slice(-RECENT_MILESTONES).reverse(),
+      milestoneCount: st.milestones.length,
     }
   })
   return { asOf: now, muscles, attention: needsAttention(muscles) }
@@ -545,29 +755,33 @@ function needsAttention(muscles: MuscleLevel[]): MuscleLevel[] {
 // ---------- words, shared by the app and the coach ----------
 
 const pct = (x: number) => `${+(x * 100).toFixed(2)} %`
+const bandText = (bands: Band[]) =>
+  `the first ${bands[0].upTo} count fully, the next ${bands[1].upTo - bands[0].upTo} at ${pct(bands[1].weight)}, the rest at ${pct(bands[2].weight)}`
 
 // How the system works, written from LEVEL_RULES so the text can never
 // disagree with the arithmetic.
 export function rulesSummary(): string[] {
   const R = LEVEL_RULES
+  const M = R.milestone
   const [d1, d2, d3] = R.decay
-  const [b1, b2, b3] = R.diminishing
-  const setsToFill = 1 / R.barPerSet
-  const secondary = Object.entries(R.secondary).flatMap(([g, others]) =>
-    Object.entries(others ?? {}).map(([o, share]) => `${g} sets also count ${pct(share as number)} toward ${o}`)
-  )
   const fullBody = Object.entries(R.fullBody).map(([g, share]) => `${g} ${pct(share as number)}`).join(', ')
+  const targets = LEVEL_MUSCLES.map(m => `${m} ${R.weeklyTarget[m]}`).join(', ')
   return [
     `Level grows with hard sets: each set earns up to 1 effective set (${R.xpPerSet} XP), judged against your best on that exercise in the last ${R.referenceDays} days. ` +
-      `Sets under ${pct(R.curve.zeroAt)} of that best earn nothing, ${pct(R.curve.fullAt)} and up earn a full set, and beating your all-time best earns up to +${R.prBonus.max}. ` +
+      `Sets under ${pct(R.curve.zeroAt)} of that best earn nothing, ${pct(R.curve.fullAt)} and up earn a full set. ` +
       `Drop sets earn at least ${R.dropSetMin}. Weight-0 sets of a loaded exercise are compared only with other weight-0 sets.`,
-    `Full Body sets are shared out: ${fullBody}.` + (secondary.length ? ` ${secondary.join('; ')}.` : ''),
-    `In one workout the first ${b1.upTo} effective sets per muscle count fully, the next ${b2.upTo - b1.upTo} at ${pct(b2.weight)}, the rest at ${pct(b3.weight)}: spread the work across the week.`,
-    `Level ${2} costs ${xpForLevelStart(2)} XP; each level after costs ${R.levelStep} more than the last.`,
-    `The bar is consistency: ${setsToFill} hard sets fill it, and it drains to empty in ${R.barDays} days without training.`,
-    `Once it is empty the muscle loses XP every day, compounding: ${pct(d1.perDay)} a day for the first ${d1.untilDay} days empty, ${pct(d2.perDay)} up to day ${d2.untilDay}, then ${pct(d3.perDay)}. ` +
+    `Glute work counts as Legs. Full Body sets are shared out: ${fullBody}.`,
+    `Diminishing returns per muscle, in effective sets: in one workout ${bandText(R.perSession)}; over any 7 days ${bandText(R.perWeek)}. ` +
+      `A set counts at the lower of the two. Weekly targets: ${targets}.`,
+    `Milestones: when the average of your first ${M.setsCompared} full working sets on a lift beats its baseline by ${pct(M.minGain)} or more, and a later workout within ${M.confirmDays} days ` +
+      `also beats it by that much (and comes within ${pct(1 - M.confirmTolerance)} of the first), the muscle gets +${M.xp} XP and the lift a new baseline ` +
+      `(at most one payout per muscle every ${M.cooldownDays} days, and none while rebuilding lost XP).`,
+    `Level 2 costs ${xpForLevelStart(2)} XP; each level after costs ${R.levelStep} more than the last.`,
+    `The bar is consistency: ${1 / R.barPerSet} hard sets fill it, and it drains to empty in ${R.barDays} days without training.`,
+    `Once it is empty the muscle loses XP every day, compounding: ${pct(d1.perDay)} a day for the first ${d1.untilDay} days empty, ${pct(d2.perDay)} up to day ${d2.untilDay}, then ${pct(d3.perDay)}, ` +
+      `but never more than ${R.decayMaxPerDay} XP a day. ` +
       `Any set that earns credit stops the loss (the bar is no longer empty), but the days-empty count behind the rate only resets once the bar is filled completely. ` +
-      `XP never falls below ${pct(R.floorOfPeak)} of its peak, and regaining lost XP counts ×${R.rebuildMultiplier} (muscle memory).`,
+      `XP never falls below ${pct(R.floorOfPeak)} of its peak, and training XP regained below the peak counts ×${R.rebuildMultiplier} (muscle memory).`,
   ]
 }
 
@@ -587,30 +801,33 @@ const STATUS_WORDS: Record<LevelStatus, string> = {
   untrained: 'not trained yet',
 }
 
+// "about 4 XP", "under 1 XP"
+export const xpAmount = (x: number) => (x < 1 ? 'under 1 XP' : `about ${Math.round(x)} XP`)
+
 export function attentionLine(m: MuscleLevel): string {
   if (m.status === 'decaying') {
     const since = m.decayStartsAt !== null ? `bar empty for ${spanText(m.neglectDays * 24)} in total` : 'bar empty'
-    return m.atFloor
-      ? `${m.muscle}: ${since}, holding at the ${pct(LEVEL_RULES.floorOfPeak)} floor (${Math.round(m.xpLostToDecay)} XP lost)`
-      : `${m.muscle}: losing ${pct(m.lossRatePerDay)} of its XP a day (${since}, ${Math.round(m.xpLostToDecay)} XP lost so far)`
+    return `${m.muscle}: losing ${xpAmount(m.xpLossPerDayIfNeglected)} a day (${pct(m.lossRatePerDay)}; ${since}, ${Math.round(m.xpLostToDecay)} XP lost so far)`
   }
   return `${m.muscle}: ${spanText(m.hoursLeft)} left before it starts losing XP`
 }
 
-export const floorText = () =>
-  `At its floor: train to rebuild at ×${LEVEL_RULES.rebuildMultiplier}`
+export const floorText = () => `At its floor: train to rebuild at ×${LEVEL_RULES.rebuildMultiplier}`
+
+const dateText = (t: number) => new Date(t).toISOString().slice(0, 10)
 
 export function levelsMarkdown(data: AppData, now: number): string {
   const r = muscleLevels(data, now)
   const lines: string[] = ['# Muscle levels', '', ...rulesSummary().map(l => `- ${l}`), '']
-  lines.push('| Muscle | Level | XP (into level) | Bar | Time left | Status | Last trained | Hard sets, last 7 d |')
-  lines.push('|---|---|---|---|---|---|---|---|')
+  lines.push('| Muscle | Level | XP (into level) | Bar | Time left | Status | Last trained | Hard sets, last 7 d / target | Milestones |')
+  lines.push('|---|---|---|---|---|---|---|---|---|')
   for (const m of r.muscles) {
     const ago = m.lastTrainedAt === null ? '—' : `${spanText((now - m.lastTrainedAt) / HOUR)} ago`
     const left = m.status === 'untrained' ? '—' : m.bar <= 0 ? 'empty' : spanText(m.hoursLeft)
     const xp = `${Math.round(m.xp)} (${Math.round(m.xpIntoLevel)}/${m.xpForLevel})` + (m.rebuilding ? `, peak ${Math.round(m.peakXp)}` : '')
     lines.push(
-      `| ${m.muscle} | ${m.level} | ${xp} | ${Math.round(m.bar * 100)} % | ${left} | ${STATUS_WORDS[m.status]} | ${ago} | ${+m.effectiveSets7d.toFixed(1)} (${m.sets7d} logged) |`
+      `| ${m.muscle} | ${m.level} | ${xp} | ${Math.round(m.bar * 100)} % | ${left} | ${STATUS_WORDS[m.status]} | ${ago} | ` +
+        `${+m.effectiveSets7d.toFixed(1)} / ${m.weeklyTarget} (${m.sets7d} logged) | ${m.milestoneCount} |`
     )
   }
   lines.push('', '## Needs attention', '')
@@ -623,6 +840,14 @@ export function levelsMarkdown(data: AppData, now: number): string {
       `At their floor (${pct(LEVEL_RULES.floorOfPeak)} of peak, losing nothing more): ${floored.map(m => m.muscle).join(', ')}. ` +
         `Not urgent; training them rebuilds lost XP at ×${LEVEL_RULES.rebuildMultiplier}.`
     )
+  const recent = r.muscles
+    .flatMap(m => m.milestones.map(x => ({ m: m.muscle, x })))
+    .filter(({ x }) => now - x.at <= 90 * DAY)
+    .sort((a, b) => b.x.at - a.x.at)
+  if (recent.length) {
+    lines.push('', '## Milestones, last 90 days', '')
+    for (const { m, x } of recent) lines.push(`- ${dateText(x.at)}: ${x.exercise} (${m}), strength up ${pct(x.gain)}, +${x.xp} XP`)
+  }
   lines.push('', `**Next workouts:** ${priorityLine(r)}`)
   return lines.join('\n')
 }
@@ -651,7 +876,8 @@ function priorityLine(r: MuscleLevelsResult): string {
         (thin.length ? ` (${names(thin)} got only a little work then: give ${thin.length > 1 ? 'them' : 'it'} more than a token set next time, rather than training again tomorrow)` : '')
     )
   if (never.length) parts.push(`never trained (nothing to lose, but no level either): ${names(never)}`)
-  const under = r.muscles.filter(m => m.status !== 'untrained' && m.effectiveSets7d < LEVEL_RULES.weeklyGuide.min)
-  if (under.length) parts.push(`below ${LEVEL_RULES.weeklyGuide.min} hard sets this week: ${names(under)}`)
+  const short = r.muscles.filter(m => m.status !== 'untrained' && m.weeklyRemaining > 0)
+  if (short.length)
+    parts.push(`short of the weekly target over the last 7 days: ${short.map(m => `${m.muscle} (${+m.effectiveSets7d.toFixed(1)} of ${m.weeklyTarget})`).join(', ')}`)
   return parts.join('; ') + '.'
 }

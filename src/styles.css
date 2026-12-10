@@ -1272,6 +1272,10 @@ textarea {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
+/* An odd number of muscles: the last one takes the full row. */
+.lvgrid > .lvrow:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .lvrow {
   display: flex;
   align-items: center;

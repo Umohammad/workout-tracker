@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { AppData, Exercise, Session, SessionEntry, todayStr, uid } from './types'
+import { AppData, Exercise, Session, SessionEntry, currentMuscleGroup, todayStr, uid, withCurrentGroups } from './types'
 import type { CoachInbox, CoachInfo, CoachScope, PlanStatus, PlannedWorkout } from '../api/_lib/plans.js'
 import { pushNow, syncSnapshot } from './sync'
 import { localClock } from './sessions'
@@ -132,7 +132,7 @@ async function takeInExercises(incoming: Exercise[]) {
   if (!incoming.length || !ctx) return
   const data = ctx.getData()
   const have = new Set(data.exercises.map(e => e.id))
-  const add = incoming.filter(e => !have.has(e.id))
+  const add = withCurrentGroups({ exercises: incoming }).exercises.filter(e => !have.has(e.id))
   if (add.length) {
     ctx.update(d => ({ ...d, exercises: [...d.exercises, ...add.filter(a => !d.exercises.some(e => e.id === a.id))] }))
   }
@@ -195,7 +195,7 @@ export function sessionFromPlan(data: AppData, plan: PlannedWorkout, now = Date.
         id: item.exerciseId,
         name: item.name,
         type: item.type,
-        muscleGroup: item.muscleGroup,
+        muscleGroup: currentMuscleGroup(item.muscleGroup) as Exercise['muscleGroup'],
         goal: interval ? { kind: 'interval', ...interval } : { kind: 'setsreps', sets: item.sets, reps: item.reps },
         ...(item.perSide === undefined ? {} : { perSide: item.perSide }),
       })

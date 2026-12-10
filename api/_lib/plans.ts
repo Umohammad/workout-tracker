@@ -93,7 +93,6 @@ const GROUP_SET: Record<MuscleGroup, true> = {
   Biceps: true,
   Triceps: true,
   Legs: true,
-  Glutes: true,
   Core: true,
   'Full Body': true,
 }

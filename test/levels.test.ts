@@ -12,8 +12,8 @@ import {
   intervalBase,
   levelFor,
   levelsMarkdown,
+  milestone,
   muscleLevels,
-  prBonus,
   rulesSummary,
   sessionMoment,
   train,
@@ -21,7 +21,7 @@ import {
   type LevelMuscle,
   type MuscleState,
 } from '../api/_lib/levels'
-import type { AppData, Exercise, MuscleGroup, Session, SessionEntry } from '../src/types'
+import { MUSCLE_GROUPS, currentMuscleGroup, withCurrentGroups, type AppData, type Exercise, type MuscleGroup, type Session, type SessionEntry } from '../src/types'
 
 // The synced blob, for the MCP test at the end.
 const blob = new Map<string, string>()
@@ -97,21 +97,22 @@ const m = (data: AppData, now: number, muscle: LevelMuscle) => muscleLevels(data
 
 // ---------- credit ----------
 describe('effort credit', () => {
-  it('follows the curve: nothing below 50 %, full from 90 %', () => {
+  it('follows the curve: nothing below 50 %, full from 85 %', () => {
     expect(curveCredit(0.49)).toBe(0)
     expect(curveCredit(0.5)).toBe(0)
-    expect(curveCredit(0.7)).toBeCloseTo(Math.pow(0.5, 1.5), 10)
-    expect(curveCredit(0.9)).toBe(1)
+    expect(curveCredit(0.7)).toBeCloseTo(Math.pow(0.2 / 0.35, 1.5), 10)
+    expect(curveCredit(0.849)).toBeLessThan(1)
+    expect(curveCredit(0.85)).toBe(1)
     expect(curveCredit(1.3)).toBe(1)
     expect(curveCredit(NaN)).toBe(0)
   })
 
-  it('scores benching 100 × 10 after a 150 × 10 best at about 0.27 of a set', () => {
+  it('scores benching 100 × 10 after a 150 × 10 best at about a third of a set', () => {
     const r = estimatedMax(100, 10) / estimatedMax(150, 10)
     expect(r).toBeCloseTo(2 / 3, 10)
-    expect(curveCredit(r)).toBeCloseTo(0.269, 3)
+    expect(curveCredit(r)).toBeCloseTo(0.329, 3)
     const data = log(session(T0, [entry('bench', 150, [10])]), session(T0 + D, [entry('bench', 100, [10])]))
-    expect(m(data, T0 + D, 'Chest').xp).toBeCloseTo(10 + 10 * Math.pow((2 / 3 - 0.5) / 0.4, 1.5), 6)
+    expect(m(data, T0 + D, 'Chest').xp).toBeCloseTo(10 + 10 * Math.pow((2 / 3 - 0.5) / 0.35, 1.5), 6)
   })
 
   it('caps reps at 20 in the estimate', () => {
@@ -143,7 +144,7 @@ describe('effort credit', () => {
   })
 
   it('keeps weight-0 and weighted sets of a loaded exercise apart', () => {
-    // A forgotten weight, then the real thing: no giant PR bonus for the 70 lb sets.
+    // A forgotten weight, then the real thing: the 70 lb sets start their own track.
     const forgot = log(session(T0, [entry('push', 0, [12, 12])]), session(T0 + 3 * D, [entry('push', 70, [12, 12])]))
     expect(m(forgot, T0 + 3 * D, 'Triceps').xp).toBeCloseTo(40, 10)
     // The reverse: weighted history, then a session logged at 0 still trains the muscle.
@@ -164,22 +165,24 @@ describe('effort credit', () => {
     expect(m(log(a, { ...a }), T0, 'Chest').xp).toBeGreaterThan(20)
   })
 
-  it('gives Glutes half of every Legs set, on top of full credit to Legs', () => {
-    const r = muscleLevels(log(session(T0, [entry('squat', 200, [5])])), T0)
-    const g = r.muscles.find(x => x.muscle === 'Glutes')!
+  it('counts glute work as Legs, including exercises still tagged Glutes from before the merge', () => {
+    expect(MUSCLE_GROUPS).not.toContain('Glutes')
+    const thrust = { ...ex('thrust', 'Legs'), muscleGroup: 'Glutes' } as unknown as Exercise
+    const data = { ...log(session(T0, [entry('thrust', 200, [10])])), exercises: [...EXS, thrust] }
+    const r = muscleLevels(data, T0)
+    expect(r.muscles.map(x => x.muscle)).not.toContain('Glutes')
     expect(r.muscles.find(x => x.muscle === 'Legs')!.xp).toBeCloseTo(10, 10)
-    expect(g.xp).toBeCloseTo(5, 10)
-    expect(g.bar).toBeCloseTo(0.25, 10)
-    expect(LEVEL_RULES.secondary).toEqual({ Legs: { Glutes: 0.5 } })
+    // Stored data moves to the new group when it is read.
+    expect(withCurrentGroups(data).exercises.find(e => e.id === 'thrust')!.muscleGroup).toBe('Legs')
+    const plain = log()
+    expect(withCurrentGroups(plain)).toBe(plain)
+    // Only real merged names move; built-in object keys are just unknown groups.
+    for (const g of ['toString', 'constructor', '__proto__']) expect(currentMuscleGroup(g)).toBe(g)
   })
 
-  it('adds a PR bonus for beating the earlier all-time best, capped at 0.5', () => {
-    expect(prBonus(153, 150)).toBeCloseTo(0.1, 10)
-    expect(prBonus(200, 150)).toBe(0.5)
-    expect(prBonus(150, 150)).toBe(0)
-    expect(prBonus(150, 0)).toBe(0)
-    const data = log(session(T0, [entry('bench', 150, [10])]), session(T0 + 3 * D, [entry('bench', 155, [10])]))
-    expect(m(data, T0 + 3 * D, 'Chest').xp).toBeCloseTo(10 + 10 * (1 + (155 / 150 - 1) * 5), 6)
+  it('gives no bonus for a one-off heavier set: that is what milestones are for', () => {
+    const data = log(session(T0, [entry('bench', 150, [10])]), session(T0 + 3 * D, [entry('bench', 200, [10])]))
+    expect(m(data, T0 + 3 * D, 'Chest').xp).toBeCloseTo(20, 10)
   })
 
   it('gives a drop set at least half a set', () => {
@@ -199,16 +202,16 @@ describe('effort credit', () => {
     expect(m(log(session(T0, [entry('short', 0, [1], { goalKind: 'interval' })])), T0, 'Core').xp).toBeCloseTo(4, 10)
     // 25 lb then 20 lb: the second session's rounds are at 0.8 of the reference.
     const data = log(session(T0, [round('atw', 25, 60)]), session(T0 + 2 * D, [round('atw', 20, 60)]))
-    const second = 2 * 1.2 * Math.pow(0.3 / 0.4, 1.5)
+    const second = 2 * 1.2 * Math.pow(0.3 / 0.35, 1.5)
     expect(m(data, T0 + 2 * D, 'Shoulders').xp).toBeCloseTo(24 + 10 * second, 6)
   })
 
-  it('splits a Full Body set across legs, back, glutes and core', () => {
+  it('splits a Full Body set across legs, back and core', () => {
     const data = log(session(T0, [entry('dead', 300, [5])]))
     const r = muscleLevels(data, T0)
     const xp = Object.fromEntries(r.muscles.map(x => [x.muscle, x.xp]))
-    expect(xp).toMatchObject({ Legs: 5, Back: 5, Glutes: 5, Core: 2.5, Chest: 0 })
-    expect(r.muscles.find(x => x.muscle === 'Legs')!.bar).toBeCloseTo(0.25, 10)
+    expect(xp).toMatchObject({ Legs: 7.5, Back: 5, Core: 2.5, Chest: 0 })
+    expect(r.muscles.find(x => x.muscle === 'Legs')!.bar).toBeCloseTo(0.375, 10)
     expect(r.muscles.find(x => x.muscle === 'Chest')!.status).toBe('untrained')
   })
 
@@ -221,28 +224,53 @@ describe('effort credit', () => {
     expect(m(flat, T0, 'Chest').xp).toBeCloseTo(20, 10)
   })
 
-  it('applies diminishing returns per session and muscle, in time order', () => {
-    expect(diminished(0, 8)).toBe(8)
-    expect(diminished(7, 2)).toBeCloseTo(1.5, 10)
-    expect(diminished(11, 2)).toBeCloseTo(0.5 + 0.2, 10)
+  it('applies diminishing returns per session and per week, at the lower of the two', () => {
+    expect(diminished(0, 0, 8)).toBe(8)
+    expect(diminished(7, 0, 2)).toBeCloseTo(1.5, 10)
+    expect(diminished(11, 0, 2)).toBeCloseTo(0.5 + 0.2, 10)
+    expect(diminished(0, 11, 2)).toBeCloseTo(1.5, 10)
+    expect(diminished(0, 15, 2)).toBeCloseTo(0.5 + 0.2, 10)
+    expect(diminished(7, 11, 2)).toBeCloseTo(1 + 0.5, 10)
     const fourteen = Array.from({ length: 14 }, () => 10)
     const data = log(session(T0, [entry('bench', 100, fourteen)]))
     expect(m(data, T0, 'Chest').xp).toBeCloseTo(10 * (8 + 4 * 0.5 + 2 * 0.2), 6)
-    // A new session starts the count again.
+    // The next day a new workout starts the session count again, but the week
+    // already holds 14 sets: the next one counts at half.
     const two = log(session(T0, [entry('bench', 100, fourteen)]), session(T0 + D, [entry('bench', 100, [10])]))
-    expect(m(two, T0 + D, 'Chest').xp).toBeCloseTo(104 + 10, 6)
+    expect(m(two, T0 + D, 'Chest').xp).toBeCloseTo(104 + 5, 6)
+    // A week later the window has moved on and a set counts in full again.
+    const later = log(session(T0, [entry('bench', 100, fourteen)]), session(T0 + 7 * D + H, [entry('bench', 100, [10])]))
+    expect(m(later, T0 + 7 * D + H, 'Chest').xp - m(later, T0 + 7 * D, 'Chest').xp).toBeGreaterThan(9.9)
+  })
+
+  it('counts only sets already done in the 7 days, even when sessions overlap', () => {
+    // A is left open and its 12 sets are logged the next morning; B starts 2 h
+    // after A. B's sets come first in time, so none of A's count against them.
+    const twelve = Array(12).fill(10)
+    const a = session(T0, [entry('bench', 100, twelve, { setTimes: twelve.map((_, i) => T0 + 20 * H + i * 60000) })], { finished: false })
+    const b = session(T0 + 2 * H, [entry('bench', 100, [10, 10, 10, 10])])
+    expect(m(log(a, b), T0 + 21 * H, 'Chest').xp).toBeCloseTo(10 * (8 + 4 * 0.5) + 40, 6)
+  })
+
+  it('reports the weekly target and what is left of it', () => {
+    const data = log(session(T0, [entry('bench', 100, [10, 10, 10, 10])]))
+    const c = m(data, T0 + H, 'Chest')
+    expect(c.weeklyTarget).toBe(LEVEL_RULES.weeklyTarget.Chest)
+    expect(c.effectiveSets7d).toBeCloseTo(4, 10)
+    expect(c.weeklyRemaining).toBeCloseTo(LEVEL_RULES.weeklyTarget.Chest - 4, 10)
+    expect(m(data, T0 + 8 * D, 'Chest').weeklyRemaining).toBe(LEVEL_RULES.weeklyTarget.Chest)
   })
 })
 
 // ---------- levels ----------
 describe('levels', () => {
-  it('costs 100 + 25 × (n − 1) per level', () => {
-    expect([2, 3, 4, 5, 10, 20].map(xpForLevelStart)).toEqual([100, 225, 375, 550, 1800, 6175])
-    expect(levelFor(0)).toEqual({ level: 1, into: 0, cost: 100 })
-    expect(levelFor(99.99).level).toBe(1)
-    expect(levelFor(100)).toEqual({ level: 2, into: 0, cost: 125 })
-    expect(levelFor(1800).level).toBe(10)
-    expect(levelFor(6174).level).toBe(19)
+  it('costs 200 + 40 × (n − 1) per level', () => {
+    expect([2, 3, 4, 5, 10, 20].map(xpForLevelStart)).toEqual([200, 440, 720, 1040, 3240, 10640])
+    expect(levelFor(0)).toEqual({ level: 1, into: 0, cost: 200 })
+    expect(levelFor(199.99).level).toBe(1)
+    expect(levelFor(200)).toEqual({ level: 2, into: 0, cost: 240 })
+    expect(levelFor(3240).level).toBe(10)
+    expect(levelFor(10639).level).toBe(19)
   })
 
   it('gives the rebuild bonus only up to the old peak', () => {
@@ -305,8 +333,8 @@ describe('decay', () => {
 
   it('loses 0.5 % a day for the first week, compounding', () => {
     expect(decayRate(0)).toBe(0.005)
-    expect(decayRate(7)).toBe(0.01)
-    expect(decayRate(14)).toBe(0.015)
+    expect(decayRate(7)).toBe(0.0075)
+    expect(decayRate(14)).toBe(0.01)
     const c = m(eight, empty + 3 * D, 'Chest')
     expect(c.xp).toBeCloseTo(80 * Math.pow(0.995, 3), 8)
     expect(c.lossRatePerDay).toBe(0.005)
@@ -314,10 +342,20 @@ describe('decay', () => {
   })
 
   it('integrates exactly across the tier boundaries', () => {
-    expect(m(eight, empty + 10 * D, 'Chest').xp).toBeCloseTo(80 * Math.pow(0.995, 7) * Math.pow(0.99, 3), 8)
+    expect(m(eight, empty + 10 * D, 'Chest').xp).toBeCloseTo(80 * Math.pow(0.995, 7) * Math.pow(0.9925, 3), 8)
     const c = m(eight, empty + 16 * D, 'Chest')
-    expect(c.xp).toBeCloseTo(80 * Math.pow(0.995, 7) * Math.pow(0.99, 7) * Math.pow(0.985, 2), 8)
-    expect(c.lossRatePerDay).toBe(0.015)
+    expect(c.xp).toBeCloseTo(80 * Math.pow(0.995, 7) * Math.pow(0.9925, 7) * Math.pow(0.99, 2), 8)
+    expect(c.lossRatePerDay).toBe(0.01)
+  })
+
+  it('never loses more than 10 XP a day, then compounds once below the knee', () => {
+    const st: MuscleState = { ...freshState(), trained: true, xp: 3000, peak: 3000, bar: 0 }
+    // 0.5 % of 3000 is 15 a day: capped at 10.
+    expect(advance(st, T0, T0 + 10 * D).xp).toBeCloseTo(2900, 8)
+    // The knee for the first tier: 10 / -ln(0.995) ≈ 1995 XP.
+    const knee = 10 / -Math.log1p(-0.005)
+    const near: MuscleState = { ...st, xp: knee + 20, peak: 3000 }
+    expect(advance(near, T0, T0 + 5 * D).xp).toBeCloseTo(knee * Math.pow(0.995, 3), 6)
   })
 
   it('never falls below half the peak, and calls that calm, not urgent', () => {
@@ -337,10 +375,9 @@ describe('decay', () => {
   })
 
   it('lets levels go down', () => {
-    // 12 hard sets in one go: 8 + 4 × 0.5 = 10 effective = 100 XP = level 2.
-    const data = log(session(T0, [entry('bench', 100, Array(12).fill(10))]))
-    expect(m(data, T0, 'Chest').level).toBe(2)
-    expect(m(data, empty + D, 'Chest').level).toBe(1)
+    const st: MuscleState = { ...freshState(), trained: true, xp: 210, peak: 210, bar: 0 }
+    expect(levelFor(advance(st, T0, T0 + 5 * D).xp).level).toBe(2)
+    expect(levelFor(advance(st, T0, T0 + 10 * D).xp).level).toBe(1)
   })
 
   it('rebuilds lost XP at ×1.5 up to the old peak', () => {
@@ -354,9 +391,9 @@ describe('decay', () => {
     st = train(st, T0, 0.2, 0.2)
     expect(st.bar).toBeCloseTo(0.1, 10)
     expect(st.neglectDays).toBe(9)
-    // 2 XP gained. The 0.1 bar lasts 16.8 h; the rest of the day decays at the 1 % tier.
+    // 2 XP gained. The 0.1 bar lasts 16.8 h; the rest of the day decays at the 0.75 % tier.
     const next = advance(st, T0, T0 + D)
-    expect(next.xp).toBeCloseTo(102 * Math.pow(0.99, (24 - 16.8) / 24), 8)
+    expect(next.xp).toBeCloseTo(102 * Math.pow(0.9925, (24 - 16.8) / 24), 8)
     expect(next.neglectDays).toBeCloseTo(9 + 7.2 / 24, 10)
     const full = train(next, T0 + D, 2, 2)
     expect(full.bar).toBe(1)
@@ -364,12 +401,13 @@ describe('decay', () => {
   })
 
   it('advancing in one step or many gives the same state', () => {
-    const st: MuscleState = { ...freshState(), trained: true, xp: 300, peak: 320, bar: 0.4, neglectDays: 5 }
-    const end = T0 + 30 * D
+    // High enough to start on the capped straight line, and long enough to reach the floor.
+    const st: MuscleState = { ...freshState(), trained: true, xp: 2300, peak: 2400, bar: 0.4, neglectDays: 5 }
+    const end = T0 + 300 * D
     const once = advance(st, T0, end)
     let many = st
     let t = T0
-    for (const step of [3.3 * H, 2 * D, 0.5 * D, 7 * D + 13 * H, 11 * D, 9 * H]) {
+    for (const step of [3.3 * H, 2 * D, 0.5 * D, 7 * D + 13 * H, 11 * D, 9 * H, 40 * D, 0.1 * D, 100 * D]) {
       many = advance(many, t, t + step)
       t += step
     }
@@ -385,7 +423,7 @@ describe('decay', () => {
 describe('reading the log', () => {
   it('shows untrained muscles with nothing to lose', () => {
     const r = muscleLevels(log(), T0)
-    expect(r.muscles.map(x => x.muscle)).toEqual(['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Glutes', 'Core'])
+    expect(r.muscles.map(x => x.muscle)).toEqual(['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core'])
     expect(r.muscles.every(x => x.status === 'untrained' && x.level === 1 && x.xp === 0)).toBe(true)
     expect(r.attention).toEqual([])
   })
@@ -461,11 +499,91 @@ describe('reading the log', () => {
   })
 })
 
+// ---------- milestones ----------
+describe('milestones', () => {
+  // Two working sets of bench per workout, untimed, four days apart.
+  const workout = (day: number, weight: number, extra: Partial<Session> = {}, entryExtra: Partial<SessionEntry> = {}) =>
+    session(T0 + day * D, [entry('bench', weight, [5, 5], entryExtra)], extra)
+  const chest = (data: AppData, day: number) => m(data, T0 + day * D + H, 'Chest')
+
+  it('pays out once a gain over the baseline is repeated', () => {
+    // Two workouts set the baseline at 100, then 105 twice: +5 %, confirmed.
+    const data = log(workout(0, 100), workout(4, 100), workout(8, 105), workout(12, 105))
+    const c = chest(data, 12)
+    expect(c.milestoneCount).toBe(1)
+    expect(c.xpFromMilestones).toBe(LEVEL_RULES.milestone.xp)
+    expect(c.milestones[0]).toMatchObject({ exercise: 'bench', xp: 20, at: T0 + 12 * D })
+    expect(c.milestones[0].gain).toBeCloseTo(0.05, 10)
+    // A single heavier workout is only a candidate.
+    expect(chest(log(workout(0, 100), workout(4, 100), workout(8, 105)), 8).milestoneCount).toBe(0)
+    expect(levelsMarkdown(data, T0 + 12 * D + H)).toContain('## Milestones, last 90 days')
+  })
+
+  it('needs the gain to clear 3.5 % and the repeat to come within 56 days', () => {
+    expect(chest(log(workout(0, 100), workout(4, 100), workout(8, 103), workout(12, 103)), 12).milestoneCount).toBe(0)
+    expect(chest(log(workout(0, 100), workout(4, 100), workout(8, 105), workout(70, 105)), 70).milestoneCount).toBe(0)
+    // The later workout becomes the new candidate, and confirms with the next.
+    expect(chest(log(workout(0, 100), workout(4, 100), workout(8, 105), workout(70, 105), workout(74, 105)), 74).milestoneCount).toBe(1)
+  })
+
+  it('ignores unfinished workouts and compares only like with like', () => {
+    expect(chest(log(workout(0, 100), workout(4, 100), workout(8, 105), workout(12, 105, { finished: false })), 12).milestoneCount).toBe(0)
+    // A timed workout is a different point of comparison from untimed history.
+    const timed = workout(12, 105, {}, { setTimes: [T0 + 12 * D + 60000, T0 + 12 * D + 120000] })
+    expect(chest(log(workout(0, 100), workout(4, 100), workout(8, 105), timed), 12).milestoneCount).toBe(0)
+  })
+
+  it('leaves warm-ups out of the comparison', () => {
+    const w = (day: number, warm: number) => session(T0 + day * D, [entry('bench', warm, [5, 5]), entry('bench', 100, [5, 5])])
+    expect(chest(log(w(0, 60), w(4, 60), w(8, 70), w(12, 70)), 12).milestoneCount).toBe(0)
+  })
+
+  it('compares a lift only with workouts where it came at the same point', () => {
+    const timed = (day: number, weight: number, flyFirst: boolean) => {
+      const t = T0 + day * D
+      const at = (i: number) => t + i * 60000
+      const entries = flyFirst ? [entry('fly', 50, [10, 10, 10], { setTimes: [at(0), at(1), at(2)] })] : []
+      entries.push(entry('bench', weight, [5, 5], { setTimes: [at(3), at(4)] }))
+      return session(t, entries)
+    }
+    // Fresh in the first two, after three fly sets in the next two: different contexts.
+    expect(chest(log(timed(0, 100, false), timed(4, 100, false), timed(8, 105, true), timed(12, 105, true)), 12).milestoneCount).toBe(0)
+    expect(chest(log(timed(0, 100, false), timed(4, 100, false), timed(8, 105, false), timed(12, 105, false)), 12).milestoneCount).toBe(1)
+  })
+
+  it('gives Full Body milestones to Legs', () => {
+    const dl = (day: number, weight: number) => session(T0 + day * D, [entry('dead', weight, [5, 5])])
+    const r = muscleLevels(log(dl(0, 300), dl(4, 300), dl(8, 315), dl(12, 315)), T0 + 12 * D + H)
+    expect(r.muscles.find(x => x.muscle === 'Legs')!.milestoneCount).toBe(1)
+    expect(r.muscles.find(x => x.muscle === 'Back')!.milestoneCount).toBe(0)
+  })
+
+  it('pays one milestone per muscle a month through a real log', () => {
+    // Bench confirms on day 12; fly confirms on day 20, inside the cooldown.
+    const both = (day: number, b: number, f: number) => session(T0 + day * D, [entry('bench', b, [5, 5]), entry('fly', f, [10, 10])])
+    const data = log(both(0, 100, 50), both(4, 100, 50), both(8, 105, 50), both(12, 105, 50), both(16, 105, 53), both(20, 105, 53))
+    expect(chest(data, 20).milestoneCount).toBe(1)
+  })
+
+  it('pays at most once a month per muscle, and not while rebuilding', () => {
+    const st: MuscleState = { ...freshState(), trained: true, xp: 100, peak: 100 }
+    const one = milestone(st, T0, 'bench', 0.05)
+    expect(one.xp).toBe(120)
+    expect(milestone(one, T0 + 27 * D, 'bench', 0.05)).toBe(one)
+    expect(milestone(one, T0 + 28 * D, 'bench', 0.05).xp).toBe(140)
+    const rebuilding: MuscleState = { ...st, xp: 80 }
+    expect(milestone(rebuilding, T0, 'bench', 0.05)).toBe(rebuilding)
+  })
+})
+
 describe('words', () => {
   it('derives the explanation from the rules', () => {
     const text = rulesSummary().join(' ')
     expect(text).toContain('Any set that earns credit stops the loss')
-    expect(text).toContain('Legs sets also count 50 % toward Glutes')
+    expect(text).toContain('Glute work counts as Legs')
+    expect(text).toContain('never more than 10 XP a day')
+    expect(text).toContain('Milestones:')
+    expect(text).toContain('Weekly targets: Chest 6')
     expect(text).toContain(`${LEVEL_RULES.barDays} days`)
     expect(text).toContain('0.5 %')
     expect(text).toContain('×1.5')
@@ -476,7 +594,8 @@ describe('words', () => {
     const md = levelsMarkdown(data, T0 + 7.5 * D)
     expect(md).toContain('# Muscle levels')
     expect(md).toMatch(/\| Chest \| 1 \| 20 .*\| LOSING XP \|/)
-    expect(md).toMatch(/## Needs attention\n\n- Chest: losing 0\.5 % of its XP a day/)
+    expect(md).toMatch(/## Needs attention\n\n- Chest: losing under 1 XP a day \(0\.5 %; /)
+    expect(md).toContain('short of the weekly target over the last 7 days: Chest (0 of 6)')
     expect(md).toContain('**Next workouts:** prioritise Chest')
     expect(levelsMarkdown(log(), T0)).toContain('- Nothing:')
   })
@@ -491,7 +610,7 @@ describe('what the coach is told to train', () => {
     const line = levelsMarkdown(data, at).split('**Next workouts:** ')[1]
     expect(line).toMatch(/^prioritise Back \(about to lose, or losing, XP\)/)
     expect(line).not.toMatch(/prioritise[^;]*Legs/)
-    expect(line).toContain('trained in the last 48 h, so still recovering and can wait: Legs, Glutes')
+    expect(line).toContain('trained in the last 48 h, so still recovering and can wait: Legs')
     expect(line).toContain('more than a token set next time')
   })
 })
@@ -512,7 +631,7 @@ describe('get_muscle_levels over MCP', () => {
     const text = res.content[0].text
     expect(text).toMatch(/^Live data\./)
     expect(text).toContain('# Muscle levels')
-    expect(text).toMatch(/\| Chest \| 1 \| 20 \(20\/100\) \| 71 % \| 5 d \| ready \|/)
+    expect(text).toMatch(/\| Chest \| 1 \| 20 \(20\/200\) \| 71 % \| 5 d \| ready \| .* \| 2 \/ 6 \(2 logged\) \| 0 \|/)
     expect(text).toMatch(/\| Back \| 1 \| 0 .*\| not trained yet \|/)
   })
 })

@@ -2,7 +2,7 @@
 // by PUT /api/progress and read fresh (useCache: false) by every reader — the
 // web page, the MCP server and the Custom GPT Action endpoint.
 import { get } from '@vercel/blob'
-import type { AppData } from '../../src/types.js'
+import { withCurrentGroups, type AppData } from '../../src/types.js'
 
 export const PATHNAME = 'progress/latest.json'
 
@@ -15,7 +15,9 @@ export interface Stored {
 export async function readStored(): Promise<Stored | null> {
   const res = await get(PATHNAME, { access: 'private', useCache: false })
   if (!res || res.statusCode !== 200) return null
-  return (await new Response(res.stream).json()) as Stored
+  const stored = (await new Response(res.stream).json()) as Stored
+  // An older phone may still have uploaded groups that have since been merged.
+  return stored && stored.data ? { ...stored, data: withCurrentGroups(stored.data) } : stored
 }
 
 export const NOT_SYNCED = 'No workout data has been synced yet.'

@@ -134,7 +134,7 @@ const exerciseInput = z.object({
 
 function buildServer(origin: string, coach: CoachInfo | null): McpServer {
   const canPlan = coach?.scope === 'plan'
-  const server = new McpServer({ name: 'workout-tracker', version: '1.2.0' }, { instructions: canPlan ? COACHING : INSTRUCTIONS })
+  const server = new McpServer({ name: 'workout-tracker', version: '1.3.0' }, { instructions: canPlan ? COACHING : INSTRUCTIONS })
   const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 
   server.registerTool(
@@ -322,7 +322,8 @@ function buildServer(origin: string, coach: CoachInfo | null): McpServer {
       title: 'Get muscle levels and consistency',
       description:
         `Each muscle group's level (built by hard training volume) and consistency bar (drains over ${LEVEL_RULES.barDays} days while the muscle goes untrained, ` +
-        'then the muscle starts losing XP), with how the system works, which groups are due, which are about to lose progress, and what to prioritise next. ' +
+        'then the muscle starts losing XP), with how the system works, hard sets in the last 7 days against a weekly target, recent strength milestones, ' +
+        'which groups are due, which are about to lose progress, and what to prioritise next. Glute work counts as Legs. ' +
         'Times are given as hours or days from now.',
       inputSchema: {},
       annotations: readOnly,
@@ -482,7 +483,7 @@ function buildServer(origin: string, coach: CoachInfo | null): McpServer {
       inputSchema: {
         name: z.string().min(2).max(60).describe('Exercise name as it should appear in the app, e.g. "Bulgarian Split Squat"'),
         type: z.enum(EXERCISE_TYPES).describe('Equipment. It decides how weight is read and which plate calculator shows.'),
-        muscle_group: z.enum(MUSCLE_GROUP_NAMES).describe('Primary muscle group'),
+        muscle_group: z.enum(MUSCLE_GROUP_NAMES).describe('Primary muscle group. Glute work (hip thrusts, glute bridges) goes under Legs.'),
         sets: z.number().int().min(1).max(LIMITS.sets).optional().describe('Usual sets (default 3)'),
         reps: z.number().int().min(1).max(LIMITS.reps).optional().describe('Usual reps per set (default 10)'),
         per_side: z.boolean().optional().describe('True if the logged weight is ONE side (each dumbbell, single-arm cable or landmine work). Dumbbells default to true.'),

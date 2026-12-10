@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createCoachLink, refreshCoach, revokeCoachLink, setOpenLinks, useCoachState } from '../coach'
 import type { CoachInfo, CoachScope } from '../../api/_lib/plans.js'
 import { useStore } from '../store'
-import { AppData, Settings, todayStr } from '../types'
+import { AppData, Settings, todayStr, withCurrentGroups } from '../types'
 import { defaultSettings, demoData, seedData } from '../seed'
 import { NumField } from '../components'
 import { ensureNotifyPermission, timerDone } from '../timer'
@@ -44,7 +44,7 @@ export default function SettingsView() {
         }
         parsed.settings = { ...defaultSettings(), ...parsed.settings }
         if (!window.confirm('Replace ALL current data with this backup?')) return
-        update(() => parsed)
+        update(() => withCurrentGroups(parsed))
         alert('Backup restored ✓')
       } catch {
         alert("That file doesn't look like a valid backup.")
