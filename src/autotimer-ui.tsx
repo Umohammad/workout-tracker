@@ -72,6 +72,7 @@ export interface AutoTimer {
   state: AutoState | null
   logged: number
   busyWith: string | null // another tile's run, if any
+  anyRunning: boolean // a run anywhere, this tile's included
   notice: string | null
   begin: (spec: { activeSec: number; restSec: number }, rounds: number) => void
   stop: () => void
@@ -144,7 +145,11 @@ export function useAutoTimer(opts: AutoTimerOpts): AutoTimer {
     if (!run) return
     const iv = window.setInterval(() => stepRef.current(Date.now()), 200)
     const onVis = () => {
-      if (document.visibilityState === 'visible') stepRef.current(Date.now())
+      if (document.visibilityState !== 'visible') return
+      // A notification, Siri or a short lock leaves WebKit's audio context
+      // 'interrupted'; ask for it back before the next cue is due.
+      primeAudio()
+      stepRef.current(Date.now())
     }
     document.addEventListener('visibilitychange', onVis)
     return () => {
@@ -187,6 +192,8 @@ export function useAutoTimer(opts: AutoTimerOpts): AutoTimer {
   const stop = () => {
     const r = runRef.current
     if (!r) return
+    // A tap is a user gesture: the best moment to win audio back if it was lost.
+    primeAudio()
     // Settle the clock first: a round whose work ended a moment ago is logged
     // (and a frozen page is still judged by the heartbeat rule).
     step(Date.now())
@@ -199,6 +206,7 @@ export function useAutoTimer(opts: AutoTimerOpts): AutoTimer {
     state: run ? autoState(run, now) : null,
     logged: logged.current,
     busyWith: current && current.owner !== owner ? current.label : null,
+    anyRunning: current !== null,
     notice,
     begin,
     stop,

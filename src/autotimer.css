@@ -117,3 +117,18 @@
   font-weight: 700;
   padding: 0 2px;
 }
+
+/* Before a run: what the cues need from the phone. One line each. */
+.autotimer-hint {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+.autotimer-hint.warn {
+  color: #fbbf24;
+}
+
+/* Mid-run the circles and their ＋ / − are inert: dimmed, same layout. */
+.circles.autotimer-locked {
+  opacity: 0.45;
+  pointer-events: none;
+}

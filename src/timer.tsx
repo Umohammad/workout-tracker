@@ -114,8 +114,11 @@ export function primeAudio() {
   try {
     const Ctx = window.AudioContext || (window as any).webkitAudioContext
     if (!Ctx) return
-    audioCtx ||= new Ctx()
-    if (audioCtx.state === 'suspended') void audioCtx.resume()
+    if (!audioCtx || audioCtx.state === 'closed') audioCtx = new Ctx()
+    // Not just 'suspended': after a notification, Siri or a brief lock WebKit
+    // leaves the context 'interrupted', and it stays silent until resumed.
+    const st = audioCtx.state as string
+    if (st !== 'running' && st !== 'closed') void audioCtx.resume().catch(() => {})
   } catch {}
 }
 
@@ -143,11 +146,31 @@ function beep() {
 
 // One short note on the shared context, for cues other than the rest alarm.
 // `delay` is seconds from now, so a few calls can make a little phrase.
+// A context that is not running has a frozen clock, so notes scheduled into it
+// would pile up and play together (or never). Ask it to resume first, and drop
+// the note if that takes so long the cue would arrive out of time.
+const RESUME_STALE_MS = 400
 export function tone(freq: number, dur: number, delay = 0, gain = 0.4, type: OscillatorType = 'sine') {
   try {
     primeAudio()
     const ctx = audioCtx
     if (!ctx) return
+    if (ctx.state === 'running') {
+      playTone(ctx, freq, dur, delay, gain, type)
+      return
+    }
+    const asked = Date.now()
+    void ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === 'running' && Date.now() - asked <= RESUME_STALE_MS) playTone(ctx, freq, dur, delay, gain, type)
+      })
+      .catch(() => {})
+  } catch {}
+}
+
+function playTone(ctx: AudioContext, freq: number, dur: number, delay: number, gain: number, type: OscillatorType) {
+  try {
     const t0 = ctx.currentTime + delay
     const o = ctx.createOscillator()
     const g = ctx.createGain()
