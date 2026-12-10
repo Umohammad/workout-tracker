@@ -9,6 +9,7 @@
 // to get out of step. That also means every rule lives in LEVEL_RULES below:
 // change a constant and all of history is re-scored with it.
 import type { AppData, Exercise, Session, SessionEntry } from '../../src/types.js'
+import { muscleLevelsV2 } from './levels-v2.js'
 
 export const LEVEL_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Glutes', 'Core'] as const
 export type LevelMuscle = (typeof LEVEL_MUSCLES)[number]
@@ -103,6 +104,13 @@ export type LevelStatus = 'fresh' | 'ready' | 'due' | 'at_risk' | 'decaying' | '
 
 export interface MuscleLevel {
   muscle: LevelMuscle
+  weeklyTarget?: number
+  weeklyRemaining?: number
+  trainingXP?: number
+  progressionXP?: number
+  rebuildXP?: number
+  milestones?: { exercise: string; at: number; xp: number; improvement: number; context: string }[]
+  levelUps?: { level: number; at: number; kind: string }[]
   level: number
   xp: number
   // XP earned inside the current level, and what the whole level costs.
@@ -130,6 +138,7 @@ export interface MuscleLevel {
 }
 
 export interface MuscleLevelsResult {
+  version?: 1 | 2
   asOf: number
   muscles: MuscleLevel[]
   attention: MuscleLevel[] // losing XP, or alertHours or less left, most urgent first (never at_floor)
@@ -476,6 +485,11 @@ function statusOf(st: MuscleState, hoursLeft: number, atFloor: boolean): LevelSt
 }
 
 export function muscleLevels(data: AppData, now: number): MuscleLevelsResult {
+  if (data?.settings?.muscleLevelsVersion === 2) return muscleLevelsV2(data, now)
+  return muscleLevelsV1(data, now)
+}
+
+export function muscleLevelsV1(data: AppData, now: number): MuscleLevelsResult {
   let events: SetEvent[] = []
   try {
     events = scoredEvents(data, now)
@@ -548,7 +562,16 @@ const pct = (x: number) => `${+(x * 100).toFixed(2)} %`
 
 // How the system works, written from LEVEL_RULES so the text can never
 // disagree with the arithmetic.
-export function rulesSummary(): string[] {
+export function rulesSummary(version: 1 | 2 = 1): string[] {
+  if (version === 2) return [
+    'Training XP: 10 per estimated productive set before volume discounts; full credit at 85% of recent comparable performance. This is a proxy, not measured effort or RIR.',
+    'Direct muscle targeting earns credit; no incidental arm credit from presses or pulls. Selected leg exercises also credit glutes at half weight. Full Body uses the existing intentional split.',
+    'Session and rolling seven-day XP discounts: after 8/12 and 12/16 sets respectively, marginal credit is 50% then 20%; use the stricter discount. Weekly volume excludes discounts and milestone bonuses.',
+    'Level cost: 200 + 40 × (level − 1). Confirmed performance improvements can earn 20 XP, at most once per muscle per 28 days. No mandatory PR gate.',
+    'Two full-credit sets refill seven days of consistency. Weekly volume targets are separate; the countdown is not a recovery measure.',
+    'Empty-bar decay: 0.5%, 0.75%, then 1% per day, capped at 10 XP/day, with a 50% peak floor. Rebuilding earns 1.5× training XP until the old peak.',
+    'These constants are motivational game calibration, not measurements of muscle growth or loss.',
+  ]
   const R = LEVEL_RULES
   const [d1, d2, d3] = R.decay
   const [b1, b2, b3] = R.diminishing
@@ -602,7 +625,7 @@ export const floorText = () =>
 
 export function levelsMarkdown(data: AppData, now: number): string {
   const r = muscleLevels(data, now)
-  const lines: string[] = ['# Muscle levels', '', ...rulesSummary().map(l => `- ${l}`), '']
+  const lines: string[] = [r.version === 2 ? '# Muscle levels V2' : '# Muscle levels', '', ...rulesSummary(r.version).map(l => `- ${l}`), '']
   lines.push('| Muscle | Level | XP (into level) | Bar | Time left | Status | Last trained | Hard sets, last 7 d |')
   lines.push('|---|---|---|---|---|---|---|---|')
   for (const m of r.muscles) {
@@ -612,6 +635,13 @@ export function levelsMarkdown(data: AppData, now: number): string {
     lines.push(
       `| ${m.muscle} | ${m.level} | ${xp} | ${Math.round(m.bar * 100)} % | ${left} | ${STATUS_WORDS[m.status]} | ${ago} | ${+m.effectiveSets7d.toFixed(1)} (${m.sets7d} logged) |`
     )
+  }
+  if (r.version === 2) {
+    lines.push('', '## Weekly direct volume and progression', '', '| Muscle | Estimated sets / target | Remaining | Training XP | Milestone XP | Rebuild XP | Lost XP |', '|---|---|---|---|---|---|---|')
+    for (const m of r.muscles) lines.push(`| ${m.muscle} | ${m.effectiveSets7d.toFixed(1)} / ${m.weeklyTarget} | ${m.weeklyRemaining?.toFixed(1)} | ${Math.round(m.trainingXP ?? 0)} | ${m.progressionXP ?? 0} | ${Math.round(m.rebuildXP ?? 0)} | ${Math.round(m.xpLostToDecay)} |`)
+    lines.push('', 'Recent confirmed milestones:')
+    for (const m of r.muscles) for (const p of (m.milestones ?? []).filter(p => p.at > now - 28 * DAY)) lines.push(`- ${m.muscle}: ${p.exercise}, +${(p.improvement * 100).toFixed(1)}% comparable performance, +${p.xp} XP (${new Date(p.at).toISOString().slice(0, 10)} UTC)`)
+    lines.push('', 'Game priorities are not physiological recovery measurements. Evaluate fatigue and indirect work separately.')
   }
   lines.push('', '## Needs attention', '')
   if (r.attention.length) for (const m of r.attention) lines.push(`- ${attentionLine(m)}`)
@@ -623,7 +653,7 @@ export function levelsMarkdown(data: AppData, now: number): string {
       `At their floor (${pct(LEVEL_RULES.floorOfPeak)} of peak, losing nothing more): ${floored.map(m => m.muscle).join(', ')}. ` +
         `Not urgent; training them rebuilds lost XP at ×${LEVEL_RULES.rebuildMultiplier}.`
     )
-  lines.push('', `**Next workouts:** ${priorityLine(r)}`)
+  lines.push('', `**Next workouts:** ${r.version === 2 ? priorityLineV2(r) : priorityLine(r)}`)
   return lines.join('\n')
 }
 
@@ -654,4 +684,11 @@ function priorityLine(r: MuscleLevelsResult): string {
   const under = r.muscles.filter(m => m.status !== 'untrained' && m.effectiveSets7d < LEVEL_RULES.weeklyGuide.min)
   if (under.length) parts.push(`below ${LEVEL_RULES.weeklyGuide.min} hard sets this week: ${names(under)}`)
   return parts.join('; ') + '.'
+}
+
+function priorityLineV2(r: MuscleLevelsResult): string {
+  const names = (ms: MuscleLevel[]) => ms.map(m => m.muscle).join(', ') || 'none'
+  const under = r.muscles.filter(m => (m.weeklyRemaining ?? 0) > 0.01)
+  const recent = r.muscles.filter(m => m.lastTrainedAt !== null && r.asOf - m.lastTrainedAt < RECOVERY_HOURS * HOUR)
+  return `Decay attention: ${names(r.attention)}; below weekly volume target: ${names(under)}; directly trained within 48 hours: ${names(recent)}. These are game signals, not a training prohibition. Coach assesses recovery, indirect work and program separately.`
 }

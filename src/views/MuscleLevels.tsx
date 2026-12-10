@@ -60,13 +60,13 @@ const useMinuteClock = () => useSyncExternalStore(subscribeClock, () => clockNow
 // One replay per change to the log, shared by every reader. Keyed on what the
 // levels actually read, so an edit elsewhere in the data (settings, workouts)
 // does not replay it.
-let cache: { sessions: unknown; exercises: unknown; unit: unknown; now: number; result: MuscleLevelsResult } | null = null
+let cache: { sessions: unknown; exercises: unknown; unit: unknown; settings: unknown; now: number; result: MuscleLevelsResult } | null = null
 function levelsFor(data: AppData, now: number): MuscleLevelsResult {
   const unit = data.settings?.unit
-  if (cache && cache.sessions === data.sessions && cache.exercises === data.exercises && cache.unit === unit && cache.now === now)
+  if (cache && cache.sessions === data.sessions && cache.exercises === data.exercises && cache.unit === unit && cache.settings === data.settings && cache.now === now)
     return cache.result
   const result = muscleLevels(data, now)
-  cache = { sessions: data.sessions, exercises: data.exercises, unit, now, result }
+  cache = { sessions: data.sessions, exercises: data.exercises, unit, settings: data.settings, now, result }
   return result
 }
 
@@ -144,9 +144,9 @@ function ago(t: number | null, now: number): string {
 
 const SEEN_KEY = 'workout-tracker-levels-seen'
 
-function readSeen(): Partial<Record<LevelMuscle, number>> {
+function readSeen(version: number): Partial<Record<LevelMuscle, number>> {
   try {
-    const v = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}')
+    const v = JSON.parse(localStorage.getItem(SEEN_KEY + '-v' + version) ?? '{}')
     return v && typeof v === 'object' ? v : {}
   } catch {
     return {}
@@ -189,8 +189,10 @@ function Details({ m, now }: { m: MuscleLevel; now: number }) {
       <div>Last trained: {ago(m.lastTrainedAt, now)}</div>
       <div>
         Last 7 days: {+m.effectiveSets7d.toFixed(1)} hard sets ({m.sets7d} logged)
-        <span className="sub"> · a common guide is {min}–{max} hard sets a week</span>
+        <span className="sub">{m.weeklyTarget === undefined ? ` · a common guide is ${min}–${max} hard sets a week` : ` · target ${m.weeklyTarget} estimated direct sets`}</span>
       </div>
+      {m.weeklyTarget !== undefined && <div>Training XP: {Math.round(m.trainingXP ?? 0)} · milestone XP: {m.progressionXP ?? 0} · rebuilding XP: {Math.round(m.rebuildXP ?? 0)}</div>}
+      {(m.milestones ?? []).slice(-3).reverse().map(p => <div key={p.at + p.exercise} className="lvbonus">Milestone: {p.exercise} +{Math.round(p.improvement * 100)}% · +{p.xp} XP</div>)}
       <div>
         Peak: {Math.round(m.peakXp)} XP
         {m.rebuilding && <span className="lvbonus"> · rebuilding at ×{LEVEL_RULES.rebuildMultiplier} until back to peak</span>}
@@ -227,21 +229,23 @@ export default function MuscleLevels() {
   const [open, setOpen] = useState<LevelMuscle | null>(null)
 
   // Levels as they were the last time Home was opened, so a change can be marked.
-  const [seen] = useState(readSeen)
+  const version = r.version ?? 1
+  const [seen] = useState(() => ({ version, levels: readSeen(version) }))
   useEffect(() => {
     try {
-      localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(r.muscles.map(m => [m.muscle, m.level]))))
+      localStorage.setItem(SEEN_KEY + '-v' + version, JSON.stringify(Object.fromEntries(r.muscles.map(m => [m.muscle, m.level]))))
     } catch {
       // Storage full or blocked: the marker is a nicety.
     }
-  }, [r])
+  }, [r, version])
 
   const urgent = r.attention.some(m => m.status === 'decaying' || m.hoursLeft < 24)
   const selected = r.muscles.find(m => m.muscle === open)
 
   return (
     <section className="levels">
-      <h2 className="sectionhead">Muscle Levels</h2>
+      <h2 className="sectionhead">Muscle Levels{r.version === 2 ? ' V2' : ''}</h2>
+      {r.version === 2 && <p className="sub">Consistency countdown and weekly volume are separate. Levels are game progress, not measured muscle recovery.</p>}
 
       {r.attention.length > 0 && (
         <div className={'lvalert' + (urgent ? ' red' : '')} role="status">
@@ -259,7 +263,7 @@ export default function MuscleLevels() {
 
       <div className="lvgrid">
         {r.muscles.map(m => {
-          const before = seen[m.muscle]
+          const before = seen.version === version ? seen.levels[m.muscle] : undefined
           const change = before === undefined || before === m.level ? 0 : m.level > before ? 1 : -1
           return (
             <button
@@ -284,6 +288,10 @@ export default function MuscleLevels() {
                 <div className="lvcap" style={{ color: m.status === 'untrained' ? undefined : STATUS_COLOR[m.status] }}>
                   {caption(m, now)}
                 </div>
+                {m.weeklyTarget !== undefined && <>
+                  <div className="lvxp">Week: {+m.effectiveSets7d.toFixed(1)}/{m.weeklyTarget} sets {m.weeklyRemaining === 0 ? '✓' : ''}</div>
+                  <div className="lvbar"><span style={{ width: `${Math.min(100, m.effectiveSets7d / m.weeklyTarget * 100)}%`, background: MUSCLE_COLORS[m.muscle] }} /></div>
+                </>}
               </div>
             </button>
           )
@@ -295,7 +303,7 @@ export default function MuscleLevels() {
       <details className="lvhow">
         <summary>How it works</summary>
         <ul>
-          {rulesSummary().map((l, i) => (
+          {rulesSummary(r.version).map((l, i) => (
             <li key={i}>{l}</li>
           ))}
         </ul>

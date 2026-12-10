@@ -9,6 +9,8 @@ import { ensureNotifyPermission, timerDone } from '../timer'
 import { freshProgressUrl, newSyncKey, progressUrl, pushNow, setSyncKey, useSyncState } from '../sync'
 import { buildReport, DEFAULT_SESSIONS, DEFAULT_WEEKS } from '../../api/_lib/report.js'
 import { renderMarkdown } from '../../api/_lib/markdown.js'
+import { LEVEL_MUSCLES, muscleLevelsV1 } from '../../api/_lib/levels.js'
+import { muscleLevelsV2 } from '../../api/_lib/levels-v2.js'
 
 export default function SettingsView() {
   const { data, update } = useStore()
@@ -125,6 +127,7 @@ export default function SettingsView() {
         <button className="linkbtn" onClick={() => timerDone(Date.now())}>Test sound & buzz</button>
       </div>
 
+      <MuscleLevelSettings data={data} upd={upd} />
       <AiAccess data={data} />
 
       <h2 className="sectionhead">Data</h2>
@@ -411,4 +414,28 @@ function Coaches() {
       </div>
     </>
   )
+}
+
+function MuscleLevelSettings({ data, upd }: { data: AppData; upd: (patch: Partial<Settings>) => void }) {
+  const [preview, setPreview] = useState(false)
+  const now = Date.now()
+  const before = preview ? muscleLevelsV1(data, now) : null
+  const after = preview ? muscleLevelsV2(data, now) : null
+  const defaults = { Chest: 6, Back: 6, Shoulders: 5, Biceps: 4, Triceps: 4, Legs: 6, Glutes: 3, Core: 3 }
+  return <>
+    <h2 className="sectionhead">Muscle Levels</h2>
+    <div className="card formcard">
+      <p className="sub">Current scoring: V{data.settings.muscleLevelsVersion === 2 ? 2 : 1}. V2 has harder levels, separate weekly targets and confirmed progression rewards. No workout history is changed.</p>
+      <button className="linkbtn" onClick={() => setPreview(!preview)}>{preview ? 'Hide comparison' : 'Preview V1 vs V2'}</button>
+      {before && after && <div>
+        {after.muscles.map((m, i) => <p key={m.muscle}>{m.muscle}: Lv {before.muscles[i].level} ({Math.round(before.muscles[i].xp)} XP) → Lv {m.level} ({Math.round(m.xp)} XP)</p>)}
+        <p className="sub">Switching recalculates all historical scores. This is a game recalibration, not muscle loss.</p>
+        <button className="bigbtn" onClick={() => { if (window.confirm('Apply V2 recalibration? Your historical workout log stays unchanged.')) upd({ muscleLevelsVersion: 2 }) }}>Use V2</button>
+      </div>}
+      {data.settings.muscleLevelsVersion === 2 && <button className="linkbtn" onClick={() => { if (window.confirm('Return to V1 scoring?')) upd({ muscleLevelsVersion: 1 }) }}>Return to V1</button>}
+      <label className="fieldlabel">V2 weekly direct set targets</label>
+      {LEVEL_MUSCLES.map(m => <NumField key={m} label={m} value={data.settings.muscleWeeklyTargets?.[m] ?? defaults[m]} min={1} step={1} onChange={v => upd({ muscleWeeklyTargets: { ...data.settings.muscleWeeklyTargets, [m]: Math.max(1, Math.min(30, Math.round(v))) } })} />)}
+      <p className="sub">Targets are game and programming goals, not biological minimums. Adjust outside workouts as needed.</p>
+    </div>
+  </>
 }

@@ -177,6 +177,9 @@ export interface PlateInv {
 }
 
 export interface Settings {
+  // Explicit opt-in: old backups remain on V1 until the owner approves recalibration.
+  muscleLevelsVersion?: 1 | 2
+  muscleWeeklyTargets?: Partial<Record<Exclude<MuscleGroup, 'Full Body'>, number>>
   barWeight: number
   ezBarWeight: number
   plates: PlateInv[]
