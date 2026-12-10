@@ -248,9 +248,20 @@ export function buildReport(data: AppData, opts: ReportOptions) {
     .sort((a, b) => dayNum(b.lastLogged) - dayNum(a.lastLogged) || b.timesLogged - a.timesLogged)
 
   // ---- recent sessions, newest first
+  // A workout started from Start Workout has no name until it is finished, so an
+  // unfinished one is called by the muscles it works, the way the app shows it
+  // (mirrors sessionTitle in src/sessions.ts).
+  const nameOf = (s: Session): string => {
+    const typed = typeof s.workoutName === 'string' ? s.workoutName.trim() : ''
+    if (typed) return typed
+    const groupsOf = (entries: SessionEntry[]) => [...new Set(entries.map(e => exById.get(e.exerciseId)?.muscleGroup).filter((g): g is MuscleGroup => !!g))]
+    const done = groupsOf(s.entries.filter(e => entryStats(e, 1).sets > 0))
+    return (done.length ? done : groupsOf(s.entries)).join(' - ') || 'Workout'
+  }
+
   const describeSession = (s: Session) => ({
     date: s.date,
-    workout: s.workoutName,
+    workout: nameOf(s),
     ...(s.notes ? { notes: s.notes } : {}),
     exercises: s.entries
       .filter(logged)

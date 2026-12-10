@@ -2,7 +2,11 @@
 
 A personal strength-training PWA. Local-first: **all data lives in your browser's localStorage** — no account, no shared database. The only server piece is optional: [AI access](#ai-access-let-chatgpt-gemini-or-claude-read-your-progress) uploads a copy of your log so assistants can read it from a link. Live at https://workout-tracker-livid-five.vercel.app
 
-- Saved Workouts (templates) + freeform sessions (add exercises as you go)
+- Saved Workouts (templates) + freeform sessions (add exercises as you go). **Start Workout** in the header starts an empty one; leave its name blank and it is named after the muscles you worked ("Chest - Shoulders - Triceps")
+- **Muscle Levels** on the home screen: each muscle group has a level that grows with hard training volume and a consistency bar that drains over a week without training. See [Muscle Levels](#muscle-levels)
+- **Interval auto timer**: on a timed exercise, **Auto timer** counts 5 seconds to get set, then runs work and rest for the exercise's own seconds with sound cues, ticking a round as each work interval ends. Stop keeps the finished rounds and drops the one in progress
+- **Timestamps**: every set records when it was logged and every workout when it started and finished, with the time zone, so an assistant can line training up against heart-rate data
+- Bottom tabs: Train, Library (exercises), History, Progress, Settings
 - The **Add Exercise** picker is split by muscle group; groups already in the current workout move to the top, the most recently added first
 - Rep circles: tap = log target reps, tap again = −1, long-press = +1, `＋` adds an extra set
 - **Drop sets**: `↓ drop` (next to `＋`) continues the row of circles after a yellow divider, at a lighter weight set in a small card above the circles (with that weight's plates). `＋` adds another set at the newest drop's weight; `↓ drop` again drops further. Drop sets count toward volume at their own weight
@@ -65,7 +69,10 @@ The app imports a single JSON file via **Settings → ⬆ Import backup**. Impor
       "workoutId": "w1",            // "" for freeform sessions with no template
       "workoutName": "Leg Day",     // snapshot; shown even if the template is deleted
       "date": "2026-07-20",         // YYYY-MM-DD (local date of the session)
-      "startedAt": 1784998800000,   // epoch milliseconds; used for ordering
+      "startedAt": 1784998800000,   // epoch milliseconds: when Start was tapped; used for ordering
+      // optional, written by the app as you train (leave them out when importing old logs):
+      // "endedAt": 1785002400000,   // epoch ms when Finish was tapped
+      // "tz": "America/Chicago", "utcOffsetMin": -300,   // the phone's zone when the session started
       "finished": true,             // true for all historical sessions
       "notes": "",
       "entries": [
@@ -78,6 +85,8 @@ The app imports a single JSON file via **Settings → ⬆ Import backup**. Impor
           "reps": [5, 5, 5, 4, null] // one slot per set: reps done, null = set not attempted;
                                      // may be longer than targetSets (extra sets)
         }
+        // optional "setTimes": [1784999100000, null, ...]: epoch ms each set was logged, one
+        // slot per slot in "reps" (null = no time). Drops may carry their own "setTimes".
         // optional drop sets, done after the main sets at lighter weights:
         // "drops": [ { "weight": 135, "reps": [8, 6] }, { "weight": 95, "reps": [7] } ]
         // interval entries instead use:
@@ -127,9 +136,11 @@ A link depends on the assistant's web browsing, and that is a crawler/cache pipe
 | `get_progress_report` | The full report as text (`weeks`, `sessions` optional) |
 | `get_exercise_history` | Every logged set of the exercises matching `exercise`, oldest first |
 | `get_raw_export` | The raw backup as JSON |
+| `get_workout_timeline` | When each workout started and ended and when every set was logged, with the time zone, split into activity windows. For joining against heart rate (`date`, or `from`/`to`, or the last `sessions`) |
+| `get_muscle_levels` | Each muscle group's level, consistency bar, and which groups are due or losing progress |
 | `search` / `fetch` | The pair ChatGPT connectors and deep research look for. `search` returns the report plus matching exercises; `fetch` returns one in full |
 
-**ChatGPT Custom GPT Action**: create a GPT → Configure → **Actions** → **Import from URL** → `https://<your-deployment>/openapi.json`, with authentication **None**. The Action calls `/api/report`, `/api/report/exercise?name=` and `/api/report/export`. These return plain JSON, `no-store`, never redirected, read fresh on every call.
+**ChatGPT Custom GPT Action**: create a GPT → Configure → **Actions** → **Import from URL** → `https://<your-deployment>/openapi.json`, with authentication **None**. The Action calls `/api/report`, `/api/report/exercise?name=`, `/api/report/timeline` and `/api/report/export`. These return plain JSON, `no-store`, never redirected, read fresh on every call.
 
 ### Coaches: let an assistant queue your next workout
 
@@ -199,6 +210,16 @@ Assistants that browse (ChatGPT, Claude) can open that link themselves. Some won
 **New phone?** Before switching, tap **Copy sync key** on the old one, then use **Moving from another device? Use its key** on the new one. **Lost the key?** Set a `SYNC_TOKEN` environment variable on Vercel to a 32-character hex string (e.g. `openssl rand -hex 16`), redeploy, and enter that same value as the key on your phone. It takes the link back.
 
 Sync is one-way (phone → server), and the last device to upload wins. Use it from the one device you actually log on.
+
+## Muscle Levels
+
+Nothing here is stored: levels are worked out from the log each time, by the same code on the phone and on the server (`api/_lib/levels.ts`, where every number below is a named constant in `LEVEL_RULES`). Change an exercise's muscle group and its whole history moves with it.
+
+**Level** counts hard sets, not pounds. Each set is compared with the best you have shown on that exercise in the last 120 days (estimated max, Epley): at 90 % of it or more the set is worth one effective set, below 50 % nothing, and in between it ramps up steeply, so 100 × 10 when your best is 150 × 10 earns about a quarter of a set. Beating your all-time best adds a bonus. Drop sets earn at least half a set; a timed round earns by its length. In one workout the first 8 effective sets for a muscle count fully, the next 4 at half and the rest at a fifth. One effective set is 10 XP; level 2 costs 100 XP and each level after that costs 25 more than the last. A Full Body exercise gives half a set each to Legs, Back and Glutes and a quarter to Core. A Legs set also gives Glutes half a set, since squats and hinges train both.
+
+**Consistency bar.** About two hard sets fill it and it drains to empty in 7 days. Once it is empty the muscle loses XP every day: 0.5 % a day for the first week, 1 % for the second, 1.5 % after that. It never falls below half of that muscle's best-ever XP, and while it is below its best, training earns 1.5× until it is back. The home screen warns when a muscle has two days or less left, and the Train tab shows a dot when one is under a day or already losing XP.
+
+A coach sees the same numbers through `get_muscle_levels`.
 
 ## Run it yourself / make your own version
 

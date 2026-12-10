@@ -180,3 +180,18 @@ describe('isAppData', () => {
     expect(isAppData(bad)).toBe(false)
   })
 })
+
+describe('an unfinished workout with no name', () => {
+  it('is called by the muscles it works, never a blank', () => {
+    const data = demoData()
+    const squat = data.exercises.find(e => e.name === 'Squat')!
+    const bench = data.exercises.find(e => e.name === 'Bench Press')!
+    const entry = (exerciseId: string, reps: (number | null)[]) => ({ exerciseId, goalKind: 'setsreps' as const, weight: 100, targetSets: 3, targetReps: 5, reps })
+    data.sessions.push({
+      id: 'open', workoutId: '', workoutName: '', date: '2026-12-09', startedAt: Date.UTC(2026, 11, 9, 18), finished: false, notes: '',
+      entries: [entry(squat.id, [5, null, null]), entry(bench.id, [5, 5, null])],
+    })
+    const r = buildReport(data, { now: new Date('2026-12-09T20:00:00Z'), syncedAt: null, baseUrl: 'https://w.test', weeks: 4, sessions: 3 })
+    expect(r.workoutInProgress?.workout).toBe('Legs - Chest')
+  })
+})

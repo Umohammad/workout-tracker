@@ -134,7 +134,7 @@ const exerciseInput = z.object({
 
 function buildServer(origin: string, coach: CoachInfo | null): McpServer {
   const canPlan = coach?.scope === 'plan'
-  const server = new McpServer({ name: 'workout-tracker', version: '1.1.0' }, { instructions: canPlan ? COACHING : INSTRUCTIONS })
+  const server = new McpServer({ name: 'workout-tracker', version: '1.2.0' }, { instructions: canPlan ? COACHING : INSTRUCTIONS })
   const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 
   server.registerTool(
