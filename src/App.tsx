@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AppData } from './types'
 import { loadData, saveData, StoreCtx } from './store'
 import { NavCtx, View } from './nav'
+import { HistoryNav } from './history'
 import { TimerBar, TimerCtx, useTimerState } from './timer'
 import UpdatePrompt from './update'
 import { installSyncTriggers, pushNow, scheduleSync } from './sync'
@@ -25,7 +26,16 @@ export default function App() {
       return nd
     })
   }
-  const [view, setView] = useState<View>({ name: 'home' })
+  // Screens live in browser history so the phone's back gesture goes back one
+  // screen instead of closing the app (see history.ts).
+  const [nav] = useState(() => new HistoryNav(window.history))
+  const [view, setView] = useState<View>(nav.view)
+  useEffect(() => {
+    nav.listen(setView)
+    const onPop = (e: PopStateEvent) => nav.onPop(e.state)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [nav])
 
   // Cloud copy for AI assistants (no-op until a sync key is set in Settings):
   // upload on launch, then after each burst of edits.
@@ -81,30 +91,30 @@ export default function App() {
 
   return (
     <StoreCtx.Provider value={{ data, update }}>
-      <NavCtx.Provider value={{ view, go: setView }}>
+      <NavCtx.Provider value={{ view, go: v => nav.go(v) }}>
         <TimerCtx.Provider value={timerApi}>
           <div className="app">
             <UpdatePrompt />
             <TimerBar />
             <main className="main">{content}</main>
             <nav className="bottomnav">
-              <button className={tab === 'home' ? 'active' : ''} onClick={() => setView({ name: 'home' })}>
+              <button className={tab === 'home' ? 'active' : ''} onClick={() => nav.tab({ name: 'home' })}>
                 <span className="navicon">
                   🏋️
                   <LevelsDot />
                 </span>
                 Train
               </button>
-              <button className={tab === 'library' ? 'active' : ''} onClick={() => setView({ name: 'exercises' })}>
+              <button className={tab === 'library' ? 'active' : ''} onClick={() => nav.tab({ name: 'exercises' })}>
                 <span className="navicon">📚</span>Library
               </button>
-              <button className={tab === 'history' ? 'active' : ''} onClick={() => setView({ name: 'history' })}>
+              <button className={tab === 'history' ? 'active' : ''} onClick={() => nav.tab({ name: 'history' })}>
                 <span className="navicon">🗓️</span>History
               </button>
-              <button className={tab === 'progress' ? 'active' : ''} onClick={() => setView({ name: 'progress' })}>
+              <button className={tab === 'progress' ? 'active' : ''} onClick={() => nav.tab({ name: 'progress' })}>
                 <span className="navicon">📈</span>Progress
               </button>
-              <button className={tab === 'settings' ? 'active' : ''} onClick={() => setView({ name: 'settings' })}>
+              <button className={tab === 'settings' ? 'active' : ''} onClick={() => nav.tab({ name: 'settings' })}>
                 <span className="navicon">⚙️</span>Settings
               </button>
             </nav>

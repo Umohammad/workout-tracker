@@ -136,6 +136,21 @@ export default function ExerciseEditor({
     ? mergeTargets(data, existing.id).filter(e => e.name.toLowerCase().includes(mergeSearch.trim().toLowerCase()))
     : []
 
+  // Opened for an exercise that is no longer in the library (merged or deleted
+  // since, e.g. a screen restored from history after a reload): say so rather
+  // than showing a blank form that would save as a new exercise.
+  if (exerciseId && !existing) {
+    return (
+      <div className="page">
+        <header className="pagehead">
+          <button className="backbtn" onClick={() => go(back)}>‹</button>
+          <h1>Exercise not found</h1>
+        </header>
+        <p className="sub">It was merged or deleted.</p>
+      </div>
+    )
+  }
+
   return (
     <div className="page">
       <header className="pagehead">
