@@ -189,15 +189,15 @@ function buildServer(origin: string, coach: CoachInfo | null): McpServer {
       title: 'Get timestamped workout timeline',
       description:
         'JSON timeline of workouts for lining training up against other timestamped data, such as heart rate from a watch. ' +
-        'Per workout: start/finish taps, activity windows ("bouts": the spans to join heart rate against, split where the ' +
-        'workout was paused 45+ minutes), and every logged set in time order (exercise, weight, reps) as epoch ms plus ' +
-        'ISO-8601 with the UTC offset. A set\'s time is when it was logged, normally the moment it ended. Implausible ' +
+        'Per workout: activity windows ("bouts": the ONLY spans to join heart rate against, split where the workout was ' +
+        'paused 45+ minutes), every logged set in time order (exercise, weight, reps) as epoch ms plus ISO-8601 with the ' +
+        'UTC offset in force at that instant, and the raw Start/Finish button taps for reference. A set\'s time is when it was logged, normally the moment it ended. Implausible ' +
         'times are dropped and suspect ones flagged; howToRead in the result explains every field and flag. Workouts ' +
         'logged before set timing existed have a start time only. Newest workout first.',
       inputSchema: {
-        date: z.string().optional().describe("One day, YYYY-MM-DD, matched against the phone's local date of each workout. Takes precedence over from/to"),
-        from: z.string().optional().describe('First day of a range, YYYY-MM-DD, inclusive. Omit for no lower bound'),
-        to: z.string().optional().describe('Last day of a range, YYYY-MM-DD, inclusive. Omit for no upper bound'),
+        date: z.string().optional().describe('One local day, YYYY-MM-DD. Returns workouts started that day or with any set logged that day (local time), so one crossing midnight is found from either day. Takes precedence over from/to'),
+        from: z.string().optional().describe('First local day of a range, YYYY-MM-DD, inclusive (start day or any set in range counts). Omit for no lower bound'),
+        to: z.string().optional().describe('Last local day of a range, YYYY-MM-DD, inclusive (start day or any set in range counts). Omit for no upper bound'),
         sessions: z.number().int().min(1).max(MAX_TIMELINE_SESSIONS).optional().describe(`Most recent workouts to return when no date or range is given (default 5, max ${MAX_TIMELINE_SESSIONS}). Date ranges return up to ${MAX_TIMELINE_SESSIONS}`),
       },
       annotations: readOnly,
