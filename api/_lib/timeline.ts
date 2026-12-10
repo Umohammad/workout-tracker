@@ -25,6 +25,10 @@ export const START_TRUST_MS = 30 * MIN
 export const FINISH_TRUST_MS = 20 * MIN
 // Sets of one exercise logged this close together were typed in after the fact.
 export const BATCH_MS = 10_000
+// Interval rounds spaced at least their work + rest apart (less this much for
+// rounding) are genuine, however short: the auto timer stamps each round at
+// its scheduled end, and 5 s on / 0 s off is a valid interval.
+const ROUND_SLACK_MS = 1_500
 // An unfinished session quiet for longer than this was most likely forgotten.
 export const STALE_MS = 3 * HOUR
 // Clock tolerance either side: a set before Start, or a time in the future.
@@ -68,31 +72,100 @@ function validOffset(v: unknown): number | null {
   return Math.round(n)
 }
 
-function validZone(v: unknown): string | undefined {
-  const s = str(v, 64)
-  return s && /^[A-Za-z0-9_+\-/]+$/.test(s) ? s : undefined
-}
-
 // ISO-8601 with the local offset, e.g. 2026-12-09T18:04:11-06:00. Seconds are
 // enough to join against heart-rate samples; the epoch ms beside it is exact.
-export function isoWithOffset(ms: number, offsetMin: number): string {
-  const d = new Date(ms + offsetMin * MIN)
+// null for anything that would not format as a real date, so no output string
+// can ever read "NaN".
+export function isoWithOffset(ms: number, offsetMin: number): string | null {
+  if (!Number.isFinite(ms) || !Number.isFinite(offsetMin)) return null
+  const d = new Date(ms + Math.round(offsetMin) * MIN)
+  if (!Number.isFinite(d.getTime())) return null
+  const year = d.getUTCFullYear()
+  if (year < 0 || year > 9999) return null
   const p = (n: number) => String(n).padStart(2, '0')
-  const sign = offsetMin < 0 ? '-' : '+'
-  const abs = Math.abs(offsetMin)
+  const off = Math.round(offsetMin)
+  const abs = Math.abs(off)
   return (
-    `${String(d.getUTCFullYear()).padStart(4, '0')}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}` +
+    `${String(year).padStart(4, '0')}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}` +
     `T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}` +
-    `${sign}${p(Math.floor(abs / 60))}:${p(abs % 60)}`
+    `${off < 0 ? '-' : '+'}${p(Math.floor(abs / 60))}:${p(abs % 60)}`
   )
 }
+
+// ---------- time zones ----------
+// An IANA zone name is the truth for local time: its offset is worked out for
+// each instant, so a July session borrowing a zone recorded in December still
+// reads in summer time, and a session spanning a DST change is right on both
+// sides. Built once per zone name; null when the runtime does not know it.
+const formatters = new Map<string, Intl.DateTimeFormat | null>()
+
+function formatterFor(zone: string): Intl.DateTimeFormat | null {
+  const cached = formatters.get(zone)
+  if (cached !== undefined) return cached
+  let f: Intl.DateTimeFormat | null = null
+  if (zone.length <= 64 && /^[A-Za-z0-9_+\-/]+$/.test(zone)) {
+    try {
+      f = new Intl.DateTimeFormat('en-US', {
+        timeZone: zone,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        second: 'numeric',
+      })
+    } catch {
+      f = null
+    }
+  }
+  // Zone names come from stored data; never let the cache grow without bound.
+  if (formatters.size > 200) formatters.clear()
+  formatters.set(zone, f)
+  return f
+}
+
+// Minutes east of UTC in `zone` at the instant `ms`, or null.
+export function zoneOffsetAt(zone: string, ms: number): number | null {
+  if (!Number.isFinite(ms)) return null
+  const f = formatterFor(zone)
+  if (!f) return null
+  try {
+    const parts = f.formatToParts(new Date(ms))
+    const get = (t: string) => Number(parts.find(p => p.type === t)?.value)
+    const wall = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'))
+    return validOffset((wall - Math.floor(ms / 1000) * 1000) / MIN)
+  } catch {
+    return null
+  }
+}
+
+const usableZone = (v: unknown): string | undefined => {
+  const z = str(v, 64)
+  return z && formatterFor(z) ? z : undefined
+}
+
+interface Zone {
+  tz: string
+  tzSource: 'recorded' | 'assumed' | 'assumed UTC'
+  zone?: string // a usable IANA name: offsets computed per instant
+  fixed: number // the offset when there is no usable name
+}
+
+const offsetLabel = (off: number) => `UTC${(isoWithOffset(0, off) ?? '+00:00').slice(-6)}`
+
+function offsetAt(z: Zone, ms: number): number {
+  return (z.zone ? zoneOffsetAt(z.zone, ms) : null) ?? z.fixed
+}
+
+const localOf = (z: Zone, ms: number): string | null => isoWithOffset(ms, offsetAt(z, ms))
 
 // ---------- output shape ----------
 type SetKind = 'set' | 'drop' | 'round'
 
 interface TimedSet {
   ms: number
-  local: string
+  local?: string
   ex: number // index into the session's `exercises`
   kind: SetKind
   n: number // set number within its row of circles, from 1
@@ -106,10 +179,10 @@ interface TimedSet {
 
 interface Bout {
   start: number
-  startLocal: string
+  startLocal?: string
   startFrom: 'start tap' | 'first set'
   end: number
-  endLocal: string
+  endLocal?: string
   endFrom: 'finish tap' | 'last set'
   minutes: number
   sets: number
@@ -126,11 +199,13 @@ interface TimelineSession {
   clock: Clock
   tz: string
   utcOffsetMin: number
-  tzSource: 'recorded' | 'assumed' | 'assumed UTC'
-  startedAt: number | null
-  startedAtLocal?: string
-  endedAt: number | null
-  endedAtLocal?: string
+  tzSource: Zone['tzSource']
+  // The raw button taps. Deliberately not called start/end: they are not the
+  // activity window (Finish can be tapped long after the last set). bouts are.
+  startTappedAt: number | null
+  startTappedLocal?: string
+  finishTappedAt: number | null
+  finishTappedLocal?: string
   timedSets: number
   untimedSets: number
   activeMinutes?: number
@@ -141,12 +216,14 @@ interface TimelineSession {
 }
 
 const HOW_TO_READ = [
-  'Sessions are newest first; sets within a session are oldest first. Every time is given twice: `ms` is epoch milliseconds (UTC, exact) and `local` is ISO-8601 carrying the phone\'s UTC offset at the time the session started.',
+  'Sessions are newest first; sets within a session are oldest first. Every time is given twice: `ms`-style fields are epoch milliseconds (UTC, exact) and `...Local`/`local` fields are ISO-8601 carrying the UTC offset in force at that instant in the session\'s zone `tz` (daylight saving included). `utcOffsetMin` is the offset at the session\'s start.',
   'A set\'s time is when it was LOGGED (the circle was tapped), which is normally the moment the set ended, so the effort sits in the seconds before it. For kind "round" (an interval round), `workSec` is how long the work lasted, so the work started about that many seconds earlier. kind "drop" is a drop set at the lighter `weight` shown; `ex` indexes the session\'s `exercises` list; weights are in `unit`.',
-  'bouts are the windows to join heart rate against. A session splits into bouts wherever consecutive sets are more than 45 minutes apart (it was saved and resumed later). A bout starts at the Start tap only if the first set came within 30 minutes of it, otherwise at the first logged set (startFrom "first set", so real effort began a set earlier). The last bout ends at the Finish tap only if it came 0-20 minutes after the last set, otherwise at the last set (endFrom "last set"). Nothing is ever extended to the present.',
+  'bouts are the ONLY activity windows: join heart rate against bout start..end. A session splits into bouts wherever consecutive sets are more than 45 minutes apart (it was saved and resumed later). A bout starts at the Start tap only if the first set came within 30 minutes of it, otherwise at the first logged set (startFrom "first set", so real effort began a set earlier). The last bout ends at the Finish tap only if it came 0-20 minutes after the last set, otherwise at the last set (endFrom "last set"). Nothing is ever extended to the present.',
+  'startTappedAt / finishTappedAt are the raw Start and Finish button taps, for reference only. They are NOT the workout\'s start and end: Start can be tapped long before training and Finish long after it (see finish_late). finishTappedAt is null when there was no tap or the tap was impossible.',
   'clock: "timed" = has set times; "start only" = only the Start tap is known (all history before set timing, and demo data): no duration is known, do not invent one; "none" = not even the start time is believable.',
-  'tzSource: "recorded" = the phone stamped its zone; "assumed" = borrowed from the nearest session in time that has one; "assumed UTC" = no session has one yet, so `local` is UTC and only `ms` is trustworthy.',
-  'untimedSets = sets with reps but no usable time (logged before timing existed, edited after finishing, or the time was scrubbed). Session flags: batch_logged = sets of one exercise logged within 10 s of each other (marked batch:true): those times are when they were typed in, not when they were done. resumed = more than one bout. stale = unfinished and no activity for 3+ hours, probably forgotten rather than still training. start_estimated = Start was tapped well before the first set. finish_late = Finish was tapped 20+ minutes after the last set. finish_ignored = the Finish time was impossible (before the last set, or in the future). times_scrubbed = some set times were impossible (before Start, in the future, or not a number) and were dropped.',
+  'tzSource: "recorded" = the phone stamped its zone; "assumed" = this session recorded none, so the zone of the nearest session in time that has one is used (offsets still worked out for this session\'s own dates); "assumed UTC" = no session has one yet, so `local` is UTC and only the epoch ms is trustworthy.',
+  'untimedSets = sets with reps but no usable time (logged before timing existed, edited after finishing, or the time was scrubbed). Session flags: batch_logged = ordinary sets of one exercise logged within 10 s of each other (marked batch:true): those times are when they were typed in, not when they were done (interval rounds spaced by their work + rest are never flagged). resumed = more than one bout. stale = unfinished and no activity for 3+ hours, probably forgotten rather than still training. start_estimated = Start was tapped well before the first set. finish_late = Finish was tapped 20+ minutes after the last set. finish_ignored = the Finish time was impossible (before the last set, before Start, or in the future) and was dropped. times_scrubbed = some set times were impossible (before Start, in the future, or not a number) and were dropped.',
+  'date / from / to select sessions whose start date is in range OR that have a set logged on a day in range (local to the session\'s zone), so a workout that crosses midnight is found from either day.',
 ]
 
 // ---------- reading one session ----------
@@ -164,6 +241,7 @@ interface RawSet {
   weight: number | null
   reps: number
   workSec?: number
+  periodMs?: number // interval rounds: work + rest, when known
 }
 
 interface ReadSession {
@@ -173,7 +251,8 @@ interface ReadSession {
   dateDay: string | null
   finished: boolean
   startedAt: number | null // only when believable
-  endedAtRaw: number | null
+  endedAt: number | null // only when believable on its own (see readSession)
+  endedRejected: boolean
   tz?: string
   offset: number | null
   logged: number // sets with reps, timed or not
@@ -183,6 +262,8 @@ interface ReadSession {
   exerciseIds: string[]
   sortKey: number
 }
+
+type SpecLookup = Map<string, { activeSec: number; restSec: number }>
 
 function believableStart(startedAt: number | null, day: string | null, now: number): number | null {
   if (startedAt === null) return null
@@ -196,14 +277,25 @@ function believableStart(startedAt: number | null, day: string | null, now: numb
   return startedAt
 }
 
-function readSession(raw: Rec, now: number): ReadSession {
+function intervalSpecOf(v: unknown): { activeSec: number; restSec: number } | null {
+  if (!isObj(v)) return null
+  const activeSec = num(v.activeSec)
+  if (activeSec === null || activeSec <= 0) return null
+  const rest = num(v.restSec)
+  return { activeSec, restSec: rest !== null && rest > 0 ? rest : 0 }
+}
+
+function readSession(raw: Rec, now: number, goalSpecs: SpecLookup): ReadSession {
   const dateDay = parseDay(raw.date)
   const startedAt = believableStart(num(raw.startedAt), dateDay, now)
-  // Without a believable start, a set time is checked against the session's
-  // own date instead.
+  // Every recorded time (set or Finish) must fall in one window: from just
+  // before Start (or, without a believable Start, a day and a half before the
+  // session's date) to just after now.
   const noon = dateDay ? Date.parse(dateDay + 'T12:00:00Z') : null
   const earliest =
     startedAt !== null ? startedAt - SKEW_MS : noon !== null ? noon - START_DATE_TOLERANCE_MS : Date.UTC(2000, 0, 1)
+  const latest = now + SKEW_MS
+  const inWindow = (ms: number | null): ms is number => ms !== null && ms >= earliest && ms <= latest
 
   const timed: RawSet[] = []
   const exerciseIds: string[] = []
@@ -215,8 +307,9 @@ function readSession(raw: Rec, now: number): ReadSession {
     if (!isObj(en)) continue
     const exId = typeof en.exerciseId === 'string' ? en.exerciseId : ''
     const interval = en.goalKind === 'interval'
-    const spec = isObj(en.intervalSpec) ? en.intervalSpec : null
-    const workSec = interval && spec ? num(spec.activeSec) : null
+    // The same spec the phone's timer would have run: the entry's snapshot,
+    // else the exercise's goal.
+    const spec = interval ? intervalSpecOf(en.intervalSpec) ?? goalSpecs.get(exId) ?? null : null
     const rows: { reps: unknown[]; times: unknown; weight: number | null; drop?: number }[] = [
       { reps: arr(en.reps), times: en.setTimes, weight: num(en.weight) },
       ...arr(en.drops)
@@ -237,26 +330,31 @@ function readSession(raw: Rec, now: number): ReadSession {
           return
         }
         const ms = num(t)
-        if (ms === null || ms < earliest || ms > now + SKEW_MS) {
+        if (!inWindow(ms)) {
           untimed++
           scrubbed++
           return
         }
+        const round = !row.drop && interval
         timed.push({
           ms,
           exId,
-          kind: row.drop ? 'drop' : interval ? 'round' : 'set',
+          kind: row.drop ? 'drop' : round ? 'round' : 'set',
           n: i + 1,
           ...(row.drop ? { drop: row.drop } : {}),
           weight: row.weight,
           reps,
-          ...(interval && workSec !== null && workSec > 0 ? { workSec } : {}),
+          ...(round && spec ? { workSec: spec.activeSec, periodMs: (spec.activeSec + spec.restSec) * 1000 } : {}),
         })
       })
     }
     if (any && !exerciseIds.includes(exId)) exerciseIds.push(exId)
   }
   timed.sort((a, b) => a.ms - b.ms)
+
+  const endedRaw = raw.endedAt
+  const endedNum = num(endedRaw)
+  const endedAt = inWindow(endedNum) ? endedNum : null
 
   const sortKey = startedAt ?? (noon !== null ? noon : timed.length ? timed[timed.length - 1].ms : 0)
   return {
@@ -266,8 +364,9 @@ function readSession(raw: Rec, now: number): ReadSession {
     dateDay,
     finished: raw.finished === true,
     startedAt,
-    endedAtRaw: num(raw.endedAt),
-    tz: validZone(raw.tz),
+    endedAt,
+    endedRejected: endedRaw !== undefined && endedRaw !== null && endedAt === null,
+    tz: usableZone(raw.tz),
     offset: validOffset(raw.utcOffsetMin),
     logged,
     timed,
@@ -278,24 +377,34 @@ function readSession(raw: Rec, now: number): ReadSession {
   }
 }
 
-// The offset to show a session in: its own, else the nearest session in time
-// that recorded one, else UTC.
-function zoneFor(s: ReadSession, all: ReadSession[]): Pick<TimelineSession, 'tz' | 'utcOffsetMin' | 'tzSource'> {
-  const label = (off: number) => `UTC${isoWithOffset(0, off).slice(-6)}`
-  if (s.offset !== null) return { tz: s.tz ?? label(s.offset), utcOffsetMin: s.offset, tzSource: 'recorded' }
-  let best: ReadSession | null = null
-  for (const o of all) {
-    if (o.offset === null) continue
-    if (!best || Math.abs(o.sortKey - s.sortKey) < Math.abs(best.sortKey - s.sortKey)) best = o
-  }
-  if (best && best.offset !== null) return { tz: best.tz ?? label(best.offset), utcOffsetMin: best.offset, tzSource: 'assumed' }
-  return { tz: 'UTC', utcOffsetMin: 0, tzSource: 'assumed UTC' }
+const hasZone = (s: ReadSession) => s.tz !== undefined || s.offset !== null
+
+function zoneOf(s: ReadSession, source: 'recorded' | 'assumed'): Zone {
+  if (s.tz) return { tz: s.tz, tzSource: source, zone: s.tz, fixed: s.offset ?? zoneOffsetAt(s.tz, s.sortKey) ?? 0 }
+  const off = s.offset ?? 0
+  return { tz: offsetLabel(off), tzSource: source, fixed: off }
 }
 
-function buildSession(s: ReadSession, all: ReadSession[], exById: Map<string, ExerciseInfo>, now: number): TimelineSession {
-  const zone = zoneFor(s, all)
-  const off = zone.utcOffsetMin
-  const loc = (ms: number) => isoWithOffset(ms, off)
+// The zone to show a session in: its own, else that of the nearest session in
+// time that recorded one, else UTC.
+function resolveZone(s: ReadSession, all: ReadSession[]): Zone {
+  if (hasZone(s)) return zoneOf(s, 'recorded')
+  let best: ReadSession | null = null
+  for (const o of all) {
+    if (!hasZone(o)) continue
+    if (!best || Math.abs(o.sortKey - s.sortKey) < Math.abs(best.sortKey - s.sortKey)) best = o
+  }
+  if (best) return zoneOf(best, 'assumed')
+  return { tz: 'UTC', tzSource: 'assumed UTC', fixed: 0 }
+}
+
+// Only set when the value formats; a field is left out rather than garbled.
+function withLocal<K extends string>(key: K, z: Zone, ms: number | null): Partial<Record<K, string>> {
+  const s = ms === null ? null : localOf(z, ms)
+  return s ? ({ [key]: s } as Record<K, string>) : {}
+}
+
+function buildSession(s: ReadSession, zone: Zone, exById: Map<string, ExerciseInfo>, now: number): TimelineSession {
   const flags: string[] = []
 
   const exInfo = (id: string): ExerciseInfo => exById.get(id) ?? { name: '(deleted exercise)', muscle: null }
@@ -309,37 +418,45 @@ function buildSession(s: ReadSession, all: ReadSession[], exById: Map<string, Ex
     name = groups.join(' - ') || 'Workout'
   }
 
-  // A Finish tap is only a usable time when it is a real number not in the future.
-  let endedAt = s.endedAtRaw
-  if (endedAt !== null && (endedAt > now + SKEW_MS || (s.startedAt !== null && endedAt < s.startedAt - SKEW_MS))) {
-    endedAt = null
+  // The Finish tap, if it survives every check below. A tap before the last
+  // set is dropped outright: reported, it would cut the workout short for
+  // anyone who reads it as the end.
+  const last = s.timed.length ? s.timed[s.timed.length - 1].ms : null
+  let finish = s.endedAt
+  if (s.endedRejected) flags.push('finish_ignored')
+  if (finish !== null && last !== null && finish < last) {
+    finish = null
     flags.push('finish_ignored')
   }
 
+  const refInstant = s.startedAt ?? (s.timed.length ? s.timed[0].ms : s.sortKey)
   const out: TimelineSession = {
     id: s.id,
     name,
     date: s.date,
     status: s.finished ? 'finished' : 'in progress',
     clock: s.timed.length ? 'timed' : s.startedAt !== null ? 'start only' : 'none',
-    ...zone,
-    startedAt: s.startedAt,
-    ...(s.startedAt !== null ? { startedAtLocal: loc(s.startedAt) } : {}),
-    endedAt,
-    ...(endedAt !== null ? { endedAtLocal: loc(endedAt) } : {}),
+    tz: zone.tz,
+    utcOffsetMin: offsetAt(zone, refInstant),
+    tzSource: zone.tzSource,
+    startTappedAt: s.startedAt,
+    ...withLocal('startTappedLocal', zone, s.startedAt),
+    finishTappedAt: finish,
+    ...withLocal('finishTappedLocal', zone, finish),
     timedSets: s.timed.length,
     untimedSets: s.untimed,
   }
   if (s.scrubbed) flags.push('times_scrubbed')
 
-  const lastActivity = s.timed.length ? s.timed[s.timed.length - 1].ms : s.startedAt
+  const lastActivity = last ?? s.startedAt
   if (!s.finished && lastActivity !== null && now - lastActivity > STALE_MS) {
     out.stale = true
     flags.push('stale')
   }
 
-  if (!s.timed.length) {
-    if (flags.length) out.flags = flags
+  if (!s.timed.length || last === null) {
+    const unique = [...new Set(flags)]
+    if (unique.length) out.flags = unique
     return out
   }
 
@@ -362,7 +479,7 @@ function buildSession(s: ReadSession, all: ReadSession[], exById: Map<string, Ex
 
   const bouts: Bout[] = groups.map((g, k) => {
     const first = g[0].ms
-    const last = g[g.length - 1].ms
+    const lastInBout = g[g.length - 1].ms
     let start = first
     let startFrom: Bout['startFrom'] = 'first set'
     if (k === 0 && s.startedAt !== null && first - s.startedAt <= START_TRUST_MS) {
@@ -372,24 +489,22 @@ function buildSession(s: ReadSession, all: ReadSession[], exById: Map<string, Ex
     } else if (k === 0) {
       flags.push('start_estimated')
     }
-    let end = last
+    let end = lastInBout
     let endFrom: Bout['endFrom'] = 'last set'
-    if (k === groups.length - 1 && endedAt !== null) {
-      if (endedAt >= last && endedAt - last <= FINISH_TRUST_MS) {
-        end = endedAt
+    if (k === groups.length - 1 && finish !== null) {
+      if (finish - lastInBout <= FINISH_TRUST_MS) {
+        end = finish
         endFrom = 'finish tap'
-      } else if (endedAt < last) {
-        flags.push('finish_ignored')
       } else {
         flags.push('finish_late')
       }
     }
     return {
       start,
-      startLocal: loc(start),
+      ...withLocal('startLocal', zone, start),
       startFrom,
       end,
-      endLocal: loc(end),
+      ...withLocal('endLocal', zone, end),
       endFrom,
       minutes: round1((end - start) / MIN),
       sets: g.length,
@@ -398,13 +513,16 @@ function buildSession(s: ReadSession, all: ReadSession[], exById: Map<string, Ex
   if (bouts.length > 1) flags.push('resumed')
 
   // Batch logging: consecutive sets of one exercise logged within seconds.
+  // Interval rounds are judged against their own rhythm instead: rounds at
+  // least work + rest apart are real however short, and rounds with no known
+  // spec are left alone rather than guessed at.
   const sets: TimedSet[] = []
-  const lastOfEx = new Map<string, TimedSet>()
+  const lastOfEx = new Map<string, { row: TimedSet; raw: RawSet }>()
   groups.forEach((g, k) => {
     for (const t of g) {
       const row: TimedSet = {
         ms: t.ms,
-        local: loc(t.ms),
+        ...withLocal('local', zone, t.ms),
         ex: exIndex.get(t.exId) ?? 0,
         kind: t.kind,
         n: t.n,
@@ -415,11 +533,16 @@ function buildSession(s: ReadSession, all: ReadSession[], exById: Map<string, Ex
         bout: k,
       }
       const prev = lastOfEx.get(t.exId)
-      if (prev && row.ms - prev.ms <= BATCH_MS) {
-        prev.batch = true
-        row.batch = true
+      if (prev && t.ms - prev.raw.ms <= BATCH_MS) {
+        const rounds = t.kind === 'round' && prev.raw.kind === 'round'
+        const rhythm = rounds ? t.periodMs : undefined
+        const genuine = rounds && (rhythm === undefined || t.ms - prev.raw.ms >= rhythm - ROUND_SLACK_MS)
+        if (!genuine) {
+          prev.row.batch = true
+          row.batch = true
+        }
       }
-      lastOfEx.set(t.exId, row)
+      lastOfEx.set(t.exId, { row, raw: t })
       sets.push(row)
     }
   })
@@ -441,12 +564,11 @@ export function workoutTimeline(data: AppData, opts: TimelineOptions): Record<st
 
   const wants = (v: unknown) => v !== undefined && v !== null && v !== ''
   let mode: 'date' | 'range' | 'recent' = 'recent'
-  let day: string | null = null
   let from: string | null = null
   let to: string | null = null
   if (wants(opts?.date)) {
-    day = parseDay(opts.date)
-    if (!day) return { error: `date must be a real day as YYYY-MM-DD, got ${JSON.stringify(String(opts.date).slice(0, 40))}` }
+    from = to = parseDay(opts.date)
+    if (!from) return { error: `date must be a real day as YYYY-MM-DD, got ${JSON.stringify(String(opts.date).slice(0, 40))}` }
     mode = 'date'
   } else if (wants(opts?.from) || wants(opts?.to)) {
     if (wants(opts.from)) {
@@ -464,9 +586,12 @@ export function workoutTimeline(data: AppData, opts: TimelineOptions): Record<st
   const limit = reqN === null ? DEFAULT_TIMELINE_SESSIONS : Math.max(1, Math.min(MAX_TIMELINE_SESSIONS, Math.floor(reqN)))
 
   const exById = new Map<string, ExerciseInfo>()
+  const goalSpecs: SpecLookup = new Map()
   for (const e of arr(d.exercises)) {
     if (!isObj(e) || typeof e.id !== 'string') continue
     exById.set(e.id, { name: str(e.name) || '(unnamed exercise)', muscle: str(e.muscleGroup, 30) || null })
+    const goal = isObj(e.goal) && e.goal.kind === 'interval' ? intervalSpecOf(e.goal) : null
+    if (goal) goalSpecs.set(e.id, goal)
   }
   const settings = isObj(d.settings) ? d.settings : {}
   const unit = settings.unit === 'kg' ? 'kg' : 'lb'
@@ -477,29 +602,42 @@ export function workoutTimeline(data: AppData, opts: TimelineOptions): Record<st
     .filter(isObj)
     .map(raw => {
       try {
-        return readSession(raw, nowMs)
+        return readSession(raw, nowMs, goalSpecs)
       } catch {
         return null
       }
     })
     .filter((s): s is ReadSession => s !== null)
 
+  const inRange = (day: string | null) => day !== null && (!from || day >= from) && (!to || day <= to)
+  const zones = new Map<ReadSession, Zone>()
+  const zoneFor = (s: ReadSession) => {
+    let z = zones.get(s)
+    if (!z) zones.set(s, (z = resolveZone(s, all)))
+    return z
+  }
+
   let picked = all.filter(s => s.logged > 0)
-  if (mode === 'date') picked = picked.filter(s => s.dateDay === day)
-  if (mode === 'range') picked = picked.filter(s => s.dateDay !== null && (!from || s.dateDay >= from) && (!to || s.dateDay <= to))
+  if (mode !== 'recent') {
+    // The start date, or any set logged on a requested local day: a workout
+    // that runs past midnight belongs to both days.
+    picked = picked.filter(
+      s => inRange(s.dateDay) || s.timed.some(t => inRange(localOf(zoneFor(s), t.ms)?.slice(0, 10) ?? null))
+    )
+  }
   picked.sort((a, b) => b.sortKey - a.sortKey)
   const matched = picked.length
   const cap = mode === 'recent' ? limit : MAX_TIMELINE_SESSIONS
   picked = picked.slice(0, cap)
 
-  const sessions = picked.map(s => buildSession(s, all, exById, nowMs))
+  const sessions = picked.map(s => buildSession(s, zoneFor(s), exById, nowMs))
   return {
     howToRead: HOW_TO_READ,
     order: 'newest session first; sets oldest first',
     unit,
     now: nowMs,
     selection:
-      mode === 'date' ? { date: day } : mode === 'range' ? { from: from ?? 'earliest', to: to ?? 'latest' } : { mostRecent: limit },
+      mode === 'date' ? { date: from } : mode === 'range' ? { from: from ?? 'earliest', to: to ?? 'latest' } : { mostRecent: limit },
     ...(mode !== 'recent' && matched > picked.length ? { truncated: `${matched} sessions matched; only the newest ${picked.length} are shown. Narrow the dates.` } : {}),
     sessions,
   }

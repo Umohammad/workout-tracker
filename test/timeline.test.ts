@@ -81,7 +81,7 @@ describe('workoutTimeline', () => {
     expect(s.clock).toBe('timed')
     expect(s.status).toBe('finished')
     expect(s.tzSource).toBe('recorded')
-    expect(s.startedAtLocal).toBe('2026-12-09T18:00:00-06:00')
+    expect(s.startTappedLocal).toBe('2026-12-09T18:00:00-06:00')
     expect(s.exercises).toEqual([{ name: 'Back Squat', muscle: 'Legs' }, { name: 'Bench Press', muscle: 'Chest' }])
     expect(s.sets.map((x: any) => [x.ex, x.kind, x.n, x.weight, x.reps])).toEqual([
       [0, 'set', 1, 100, 5],
@@ -183,14 +183,14 @@ describe('workoutTimeline', () => {
     expect(s.untimedSets).toBe(2)
     expect(s.bouts).toBeUndefined()
     expect(s.activeMinutes).toBeUndefined()
-    expect(s.startedAt).toBe(T0)
+    expect(s.startTappedAt).toBe(T0)
     expect(s.tzSource).toBe('assumed UTC')
-    expect(s.startedAtLocal).toBe('2026-12-10T00:00:00+00:00')
+    expect(s.startTappedLocal).toBe('2026-12-10T00:00:00+00:00')
 
     const bad = only([session({ startedAt: Date.UTC(2020, 0, 1), entries: [entry('sq', [5])] })])
     expect(bad.clock).toBe('none')
-    expect(bad.startedAt).toBeNull()
-    expect(bad.startedAtLocal).toBeUndefined()
+    expect(bad.startTappedAt).toBeNull()
+    expect(bad.startTappedLocal).toBeUndefined()
   })
 
   it('treats seeded demo data as start-only history', () => {
@@ -210,7 +210,7 @@ describe('workoutTimeline', () => {
     ])
     const old = r.sessions.find((s: any) => s.id === 'old')
     expect(old).toMatchObject({ tz: 'Asia/Kolkata', utcOffsetMin: 330, tzSource: 'assumed' })
-    expect(old.startedAtLocal).toMatch(/\+05:30$/)
+    expect(old.startTappedLocal).toMatch(/\+05:30$/)
   })
 
   it('names blank sessions after the muscles worked, else "Workout"', () => {
@@ -281,5 +281,109 @@ describe('workoutTimeline', () => {
   it('stays compact: no repeated exercise names per set', () => {
     const s = only([session({ entries: [entry('sq', [5, 5], [T0 + MIN, T0 + 3 * MIN])] })])
     expect(JSON.stringify(s.sets)).not.toContain('Back Squat')
+  })
+})
+
+describe('review fixes', () => {
+  const at = (iso: string) => Date.parse(iso)
+
+  it('drops a Finish tap from before the last set, and never names a raw tap as the end', () => {
+    const noon = at('2026-12-09T18:00:00Z')
+    const s = only([
+      session({ startedAt: noon, endedAt: noon + 10 * MIN, entries: [entry('sq', [5, 5], [noon + 5 * MIN, noon + 30 * MIN])] }),
+    ])
+    expect(s.finishTappedAt).toBeNull()
+    expect(s.finishTappedLocal).toBeUndefined()
+    expect(s.flags).toContain('finish_ignored')
+    expect(s.bouts[0]).toMatchObject({ start: noon, end: noon + 30 * MIN, endFrom: 'last set' })
+    expect('endedAt' in s || 'startedAt' in s || 'endedAtLocal' in s).toBe(false)
+
+    const late = only([session({ endedAt: T0 + 3 * HOUR, entries: [entry('sq', [5], [T0 + 10 * MIN])] })])
+    expect(late.finishTappedAt).toBe(T0 + 3 * HOUR)
+    expect(late.bouts[0].end).toBe(T0 + 10 * MIN)
+    expect(late.flags).toContain('finish_late')
+  })
+
+  it('never emits NaN or a 1970 time when Start is not believable', () => {
+    expect(isoWithOffset(Number.NaN, 0)).toBeNull()
+    expect(isoWithOffset(-1e20, -360)).toBeNull()
+    expect(isoWithOffset(0, Number.NaN)).toBeNull()
+    for (const endedAt of [-1e20, 0, 5, 1e20]) {
+      const r = run([session({ date: 'garbage', startedAt: 5, endedAt, entries: [entry('sq', [5])] })])
+      expect(JSON.stringify(r)).not.toContain('NaN')
+      expect(r.sessions[0].finishTappedAt).toBeNull()
+      expect(r.sessions[0].finishTappedLocal).toBeUndefined()
+      expect(r.sessions[0].flags).toContain('finish_ignored')
+    }
+  })
+
+  it('works out each offset from the zone name, across daylight saving', () => {
+    // A legacy July session borrows America/Chicago from December, but in July
+    // Chicago is on CDT (-05:00), not CST.
+    const july = at('2026-07-15T22:00:00Z')
+    const r = run([
+      session({ id: 'jul', date: '2026-07-15', startedAt: july, tz: undefined, utcOffsetMin: undefined, entries: [entry('sq', [5])] }),
+      session({ id: 'dec', entries: [entry('sq', [5])] }),
+    ])
+    const j = r.sessions.find((s: any) => s.id === 'jul')
+    expect(j).toMatchObject({ tz: 'America/Chicago', tzSource: 'assumed', utcOffsetMin: -300, startTappedLocal: '2026-07-15T17:00:00-05:00' })
+
+    // Fall back: Chicago leaves CDT at 07:00 UTC on 2026-11-01.
+    const fb = only(
+      [session({ date: '2026-11-01', startedAt: at('2026-11-01T06:20:00Z'), utcOffsetMin: -300, entries: [entry('sq', [5, 5], [at('2026-11-01T06:30:00Z'), at('2026-11-01T07:30:00Z')])] })],
+      { now: new Date('2026-11-02T00:00:00Z') }
+    )
+    expect(fb.sets.map((x: any) => x.local)).toEqual(['2026-11-01T01:30:00-05:00', '2026-11-01T01:30:00-06:00'])
+    expect(fb.utcOffsetMin).toBe(-300)
+
+    // Spring forward: London leaves GMT at 01:00 UTC on 2026-03-29.
+    const sf = only(
+      [session({ date: '2026-03-29', startedAt: at('2026-03-29T00:20:00Z'), tz: 'Europe/London', utcOffsetMin: 0, entries: [entry('sq', [5, 5], [at('2026-03-29T00:30:00Z'), at('2026-03-29T01:30:00Z')])] })],
+      { now: new Date('2026-03-30T00:00:00Z') }
+    )
+    expect(sf.sets.map((x: any) => x.local)).toEqual(['2026-03-29T00:30:00+00:00', '2026-03-29T02:30:00+01:00'])
+
+    // An unknown zone name falls back to the recorded number.
+    const odd = only([session({ tz: 'Mars/Olympus', utcOffsetMin: 120, entries: [entry('sq', [5], [T0 + MIN])] })])
+    expect(odd).toMatchObject({ tz: 'UTC+02:00', utcOffsetMin: 120, tzSource: 'recorded' })
+    expect(odd.sets[0].local).toMatch(/\+02:00$/)
+  })
+
+  it('does not flag short interval rounds that keep their own rhythm', () => {
+    const rounds = (times: number[], spec?: { activeSec: number; restSec: number; intervals: number }, exId = 'row') =>
+      only([
+        session({
+          entries: [entry(exId, times.map(() => 1), times, { goalKind: 'interval', ...(spec ? { intervalSpec: spec } : {}) })],
+        }),
+      ])
+    const fiveOn = rounds([T0 + MIN, T0 + MIN + 5000, T0 + MIN + 10000], { activeSec: 5, restSec: 0, intervals: 3 })
+    expect(fiveOn.sets.some((x: any) => x.batch)).toBe(false)
+    expect(fiveOn.flags ?? []).not.toContain('batch_logged')
+
+    const tappedLate = rounds([T0 + MIN, T0 + MIN + 1000, T0 + MIN + 2000], { activeSec: 30, restSec: 15, intervals: 3 })
+    expect(tappedLate.sets.every((x: any) => x.batch)).toBe(true)
+
+    // No snapshot: the exercise's own goal (30 s / 15 s) is the rhythm.
+    expect(rounds([T0 + MIN, T0 + MIN + 2000]).sets.every((x: any) => x.batch)).toBe(true)
+    // No spec anywhere: rounds are left alone.
+    expect(rounds([T0 + MIN, T0 + MIN + 2000], undefined, 'gone').sets.some((x: any) => x.batch)).toBe(false)
+    // Ordinary sets still are flagged.
+    expect(only([session({ entries: [entry('sq', [5, 5], [T0 + MIN, T0 + MIN + 5000])] })]).flags).toContain('batch_logged')
+  })
+
+  it('finds a workout that crosses midnight from either day', () => {
+    // 23:30 on 12-08 in Chicago, sets at 23:50 and 00:10.
+    const late = session({
+      id: 'late',
+      date: '2026-12-08',
+      startedAt: at('2026-12-09T05:30:00Z'),
+      entries: [entry('sq', [5, 5], [at('2026-12-09T05:50:00Z'), at('2026-12-09T06:10:00Z')])],
+    })
+    const ids = (o: Record<string, unknown>) => run([late], o).sessions.map((s: any) => s.id)
+    expect(ids({ date: '2026-12-09' })).toEqual(['late'])
+    expect(ids({ date: '2026-12-08' })).toEqual(['late'])
+    expect(ids({ date: '2026-12-10' })).toEqual([])
+    expect(ids({ from: '2026-12-09', to: '2026-12-09' })).toEqual(['late'])
+    expect(ids({ to: '2026-12-07' })).toEqual([])
   })
 })

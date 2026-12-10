@@ -81,11 +81,11 @@ export function openapi(origin: string) {
         get: {
           operationId: 'getWorkoutTimeline',
           summary:
-            'Timestamped workouts for lining up with heart rate: start/finish, activity windows (bouts) and every set with its logged time (epoch ms + ISO-8601 with UTC offset). Newest first',
+            'Timestamped workouts for lining up with heart rate: activity windows (bouts, the only spans to join against), every set with its logged time (epoch ms + ISO-8601 with the UTC offset at that instant) and the raw Start/Finish taps. Newest first',
           parameters: [
-            { name: 'date', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: "One day, YYYY-MM-DD (the phone's local date). Takes precedence over from/to" },
-            { name: 'from', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: 'First day of a range, YYYY-MM-DD, inclusive' },
-            { name: 'to', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: 'Last day of a range, YYYY-MM-DD, inclusive' },
+            { name: 'date', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: 'One local day, YYYY-MM-DD: workouts started that day or with a set logged that day (one crossing midnight is found from either day). Takes precedence over from/to' },
+            { name: 'from', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: 'First local day of a range, YYYY-MM-DD, inclusive (start day or any set in range counts)' },
+            { name: 'to', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: 'Last local day of a range, YYYY-MM-DD, inclusive (start day or any set in range counts)' },
             { name: 'sessions', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: MAX_TIMELINE_SESSIONS }, description: 'Most recent workouts when no date is given (default 5)' },
           ],
           responses: {
