@@ -14,6 +14,10 @@
       "destination": "/api/report?view=exercise"
     },
     {
+      "source": "/api/report/timeline",
+      "destination": "/api/report?view=timeline"
+    },
+    {
       "source": "/api/report/export",
       "destination": "/api/report?view=export"
     },

@@ -77,7 +77,10 @@ export function localClock(at = new Date()): { tz?: string; utcOffsetMin: number
   try {
     tz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
   } catch {}
-  return { ...(tz ? { tz } : {}), utcOffsetMin: -at.getTimezoneOffset() }
+  // An invalid date would stamp NaN, which JSON stores as null.
+  const when = Number.isFinite(at.getTime()) ? at : new Date()
+  // `|| 0` turns UTC's -0 into a plain 0.
+  return { ...(tz ? { tz } : {}), utcOffsetMin: -when.getTimezoneOffset() || 0 }
 }
 
 // ---------- set timing ----------
@@ -87,6 +90,11 @@ export interface SetRow {
   reps: (number | null)[]
   setTimes?: (number | null)[]
 }
+
+// The stored times as a clean array. Anything that is not a real epoch number
+// (a hand-edited backup, an older build) reads as "no time" rather than breaking.
+const timesOf = (row: SetRow): (number | null)[] =>
+  Array.isArray(row.setTimes) ? row.setTimes.map(t => (typeof t === 'number' && Number.isFinite(t) ? t : null)) : []
 
 function withTimes<T extends SetRow>(row: T, reps: (number | null)[], times: (number | null)[]): T {
   const { setTimes: _old, ...rest } = row
@@ -107,21 +115,24 @@ export function logRep<T extends SetRow>(row: T, i: number, next: number | null,
   if (i < 0 || i >= row.reps.length) return row
   const was = row.reps[i]
   const reps = row.reps.map((r, j) => (j === i ? next : r))
-  const times = [...(row.setTimes ?? [])]
+  const times = timesOf(row)
   while (times.length < reps.length) times.push(null)
   if (next === null) times[i] = null
-  else if (was === null) times[i] = at
+  // A circle with reps but no time yet (logged before timing existed, or while
+  // editing a finished workout) stays untimed on a correction: stamping it now
+  // would claim the set happened now.
+  else if (was === null || was === undefined) times[i] = typeof at === 'number' && Number.isFinite(at) ? at : null
   return withTimes(row, reps, times)
 }
 
 // One more empty circle at the end of a row.
 export function addSetTo<T extends SetRow>(row: T): T {
-  return withTimes(row, [...row.reps, null], row.setTimes ?? [])
+  return withTimes(row, [...row.reps, null], timesOf(row))
 }
 
 // Takes the last circle off a row (callers only do this to an empty one).
 export function removeLastSetFrom<T extends SetRow>(row: T): T {
-  return withTimes(row, row.reps.slice(0, -1), row.setTimes ?? [])
+  return withTimes(row, row.reps.slice(0, -1), timesOf(row))
 }
 
 // ---------- names ----------
@@ -148,8 +159,11 @@ export function sessionTitle(data: AppData, s: Session): string {
 }
 
 // Finish tapped: stamp the time and, if the name was left blank, name the
-// session after the muscles it worked.
+// session after the muscles it worked. A session that was already finished
+// keeps the Finish time it has (or its lack of one, for older history), so
+// finishing it again days later cannot stretch the workout to the present.
 export function finishSession(data: AppData, s: Session, now = Date.now()): Session {
+  if (s.finished) return { ...s, workoutName: sessionTitle(data, s) }
   return { ...s, workoutName: sessionTitle(data, s), finished: true, endedAt: now }
 }
 
