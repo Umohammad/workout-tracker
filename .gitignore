@@ -6,3 +6,5 @@ dev-dist
 
 .vercel
 .env*
+
+.claude/worktrees
