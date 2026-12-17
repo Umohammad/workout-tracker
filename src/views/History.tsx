@@ -96,7 +96,7 @@ export default function History() {
                             ? `${e.reps.filter(x => x !== null).length}/${e.intervalSpec.intervals} rounds · ${e.intervalSpec.activeSec}s on / ${e.intervalSpec.restSec}s off`
                             : `target ${e.targetSets}×${e.targetReps} · sets: ${repsSummary(e.reps)}` +
                               (e.drops ?? [])
-                                .map(d => ` ▸ drop ${d.weight} ${data.settings.unit}: ${repsSummary(d.reps)}`)
+                                .map(d => ` ▸ ${d.weight} ${data.settings.unit}: ${repsSummary(d.reps)}`)
                                 .join('')}
                         </div>
                       </div>

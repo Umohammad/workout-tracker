@@ -255,7 +255,7 @@ export default function Progress({ initialExerciseId }: { initialExerciseId?: st
                 {repsSummary(selPt.reps)}
                 {(selPt.drops ?? []).map((d, k) => (
                   <span key={k}>
-                    {' '}▸ drop {d.weight} {unit}: {repsSummary(d.reps)}
+                    {' '}▸ {d.weight} {unit}: {repsSummary(d.reps)}
                   </span>
                 ))}
               </div>

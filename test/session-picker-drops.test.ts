@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { buildReport, entryStats as apiEntryStats } from '../api/_lib/report.js'
 import { renderMarkdown } from '../api/_lib/markdown.js'
 import { isAppData } from '../api/_lib/validate.js'
-import { defaultDropWeight, entryStats, pickerGroups, setsSummary } from '../src/sessions'
+import { defaultChangeWeight, entryStats, pickerGroups, setsSummary, weightChangeLabel, weightDir } from '../src/sessions'
+import { inWorkout, leavesWorkout, type View } from '../src/nav'
 import { AppData, Exercise, MuscleGroup, Session, SessionEntry } from '../src/types'
 import { defaultSettings } from '../src/seed'
 
@@ -124,16 +125,20 @@ describe('drop sets', () => {
     expect(setsSummary(withDrops, w => `${w} lb`)).toBe('100 lb — 8 · 8 · – ▸ 70 lb — 6 · 5 ▸ 50 lb — 4 · –')
   })
 
-  it('default drop weight: about a quarter off, on the step grid, never below the bar', () => {
-    expect(defaultDropWeight(100, 2.5, 0)).toBe(75)
-    expect(defaultDropWeight(185, 5, 45)).toBe(140) // 45 + round((138.75-45)/5)*5
-    expect(defaultDropWeight(50, 5, 45)).toBe(45)
-    expect(defaultDropWeight(45, 5, 45)).toBe(45)
-    expect(defaultDropWeight(5, 5, 0)).toBe(0)
-    expect(defaultDropWeight(0, 2.5, 0)).toBe(0)
-    // last time's drop wins when it is lighter than where we're dropping from
-    expect(defaultDropWeight(100, 2.5, 0, 60)).toBe(60)
-    expect(defaultDropWeight(100, 2.5, 0, 120)).toBe(75)
+  it('a new weight change starts at last time\'s weight there, else where it left off', () => {
+    expect(defaultChangeWeight(100)).toBe(100)
+    expect(defaultChangeWeight(100, 120)).toBe(120)
+    expect(defaultChangeWeight(100, 60)).toBe(60)
+    expect(defaultChangeWeight(45, 0)).toBe(0)
+  })
+
+  it('reads a weight change as up, down or the same', () => {
+    expect(weightDir(100, 120)).toBe('up')
+    expect(weightDir(100, 70)).toBe('down')
+    expect(weightDir(100, 100)).toBe('same')
+    expect(weightChangeLabel(100, 120)).toBe('↑ +20')
+    expect(weightChangeLabel(100, 77.5)).toBe('↓ −22.5')
+    expect(weightChangeLabel(100, 100)).toBe('= same')
   })
 
   it('are validated on sync and shown in the AI report', () => {
@@ -151,6 +156,25 @@ describe('drop sets', () => {
     expect(r.recentSessions[0].exercises[0]).toMatchObject({ drops: withDrops.drops })
     expect(r.recentSessions[0].totals.volume).toBe(100 * 16 + 70 * 11 + 50 * 4)
     const md = renderMarkdown(r)
-    expect(md).toContain('8, 8, – ▸ drop 70 lb: 6, 5 ▸ drop 50 lb: 4, –')
+    expect(md).toContain('8, 8, – ▸ 70 lb: 6, 5 ▸ 50 lb: 4, –')
+  })
+})
+
+describe('leaving a workout', () => {
+  const session: View = { name: 'session', sessionId: 's1' }
+  const newEx: View = { name: 'editExercise', exerciseId: null, back: session, addToSessionId: 's1' }
+  it('counts the workout and an exercise created from its picker as inside it', () => {
+    expect(inWorkout(session)).toBe(true)
+    expect(inWorkout(newEx)).toBe(true)
+    expect(inWorkout({ name: 'editExercise', exerciseId: 'x', back: { name: 'exercises' } })).toBe(false)
+  })
+  it('stops on every way out, and not when creating an exercise for the workout', () => {
+    for (const to of [{ name: 'home' }, { name: 'history' }, { name: 'progress' }, { name: 'settings' }, { name: 'exercises' }] as View[]) {
+      expect(leavesWorkout(session, to)).toBe(true)
+      expect(leavesWorkout(newEx, to)).toBe(true)
+    }
+    expect(leavesWorkout(session, newEx)).toBe(false)
+    expect(leavesWorkout(newEx, session)).toBe(false)
+    expect(leavesWorkout({ name: 'home' }, session)).toBe(false)
   })
 })

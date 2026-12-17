@@ -54,6 +54,8 @@ export const LEVEL_RULES = {
   // (power `exponent`) in between, so warm-ups earn little.
   curve: { zeroAt: 0.5, fullAt: 0.85, exponent: 1.5 },
   // Drop sets are taken past failure at a lighter weight: never less than this.
+  // A weight change up (or to the same weight) is not a drop: those rows are
+  // ordinary sets, milestones included.
   dropSetMin: 0.5,
   // Interval rounds (planks and the like): activeSec / baseSec, clamped.
   interval: { baseSec: 45, min: 0.4, max: 1.2 },
@@ -461,7 +463,17 @@ function setsOf(sessionAt: number, ex: Exercise, en: SessionEntry, now: number, 
     })
   }
   row(en.weight, en.reps, en.setTimes, false)
-  if (Array.isArray(en.drops)) for (const d of en.drops) if (d && typeof d === 'object') row(d.weight, d.reps, d.setTimes, true)
+  // `drops` holds every weight change after the main sets. Only one lighter
+  // than the row before it is a drop set; heavier or equal is more sets
+  // (weightDir in src/sessions.ts makes the same call for the screen).
+  let prev = finite(en.weight) && en.weight > 0 ? en.weight : 0
+  if (Array.isArray(en.drops))
+    for (const d of en.drops) {
+      if (!d || typeof d !== 'object') continue
+      const w = finite(d.weight) && d.weight > 0 ? d.weight : 0
+      row(d.weight, d.reps, d.setTimes, w < prev)
+      prev = w
+    }
   return out
 }
 
@@ -769,7 +781,7 @@ export function rulesSummary(): string[] {
   return [
     `Level grows with hard sets: each set earns up to 1 effective set (${R.xpPerSet} XP), judged against your best on that exercise in the last ${R.referenceDays} days. ` +
       `Sets under ${pct(R.curve.zeroAt)} of that best earn nothing, ${pct(R.curve.fullAt)} and up earn a full set. ` +
-      `Drop sets earn at least ${R.dropSetMin}. Weight-0 sets of a loaded exercise are compared only with other weight-0 sets.`,
+      `Drop sets (a weight change to a lighter weight) earn at least ${R.dropSetMin}; sets after a change to a heavier or the same weight count as ordinary sets, strength milestones included. Weight-0 sets of a loaded exercise are compared only with other weight-0 sets.`,
     `Glute work counts as Legs. Full Body sets are shared out: ${fullBody}.`,
     `Diminishing returns per muscle, in effective sets: in one workout ${bandText(R.perSession)}; over any 7 days ${bandText(R.perWeek)}. ` +
       `A set counts at the lower of the two. Weekly targets: ${targets}.`,

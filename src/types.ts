@@ -147,10 +147,11 @@ export interface SessionEntry {
   // from before set timing existed). Written only by logRep in sessions.ts.
   setTimes?: (number | null)[]
   intervalSpec?: { activeSec: number; restSec: number; intervals: number }
-  // Drop sets, in the order they were dropped to. Each drop is a lighter weight
-  // with its own circles: several circles at one weight = the same drop done
-  // after several sets; several drops = stripping weight more than once.
-  // Absent on entries logged before drop sets existed.
+  // Weight changes after the main sets, in order: each is a different weight
+  // with its own circles. One lighter than the row before it is a drop set; a
+  // heavier or equal one is just more sets (added weight, or a split set). The
+  // name is kept from when they could only go down. Absent on entries logged
+  // before they existed.
   drops?: DropSet[]
   // The coach's cue for this exercise, when the session came from a planned workout.
   coachNote?: string

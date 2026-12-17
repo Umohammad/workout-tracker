@@ -7,7 +7,7 @@ import {
   SetRow,
   addSetTo,
   autoWorkoutName,
-  defaultDropWeight,
+  defaultChangeWeight,
   entryRatio,
   finishSession,
   formatDate,
@@ -19,6 +19,9 @@ import {
   removeLastSetFrom,
   sessionTitle,
   setsSummary,
+  weightChangeLabel,
+  weightDir,
+  type WeightDir,
 } from '../sessions'
 import { EXERCISE_TYPE_LABELS, MUSCLE_COLORS, PlateInv, Session, SessionEntry, goalLabel, sidesFor } from '../types'
 import { FALLBACK_SPEC, fillNextRound, roundsToRun } from '../autotimer'
@@ -288,6 +291,8 @@ function ExerciseTile({
   const step = weightStepFor(ex?.type, s.weightStep)
   const minW = isBarType ? barW : 0
   const drops = entry.drops ?? []
+  // The weight a change is measured from: the row right before it.
+  const prevWeight = (k: number) => (k === 0 ? entry.weight : drops[k - 1].weight)
 
   // Segment -1 is the main sets; 0, 1, … are the drops in order.
   type Seg = number
@@ -372,7 +377,7 @@ function ExerciseTile({
     updEntry(en => {
       const ds = en.drops ?? []
       const from = ds.length ? ds[ds.length - 1].weight : en.weight
-      const weight = defaultDropWeight(from, step, minW, last?.drops?.[ds.length]?.weight)
+      const weight = defaultChangeWeight(from, last?.drops?.[ds.length]?.weight)
       return { ...en, drops: [...ds, { weight, reps: [null] }] }
     })
   }
@@ -466,8 +471,9 @@ function ExerciseTile({
           {drops.map((d, k) => (
             <SegCard
               key={k}
-              drop
-              title={`Drop ${k + 1}`}
+              dir={weightDir(prevWeight(k), d.weight)}
+              title={weightChangeLabel(prevWeight(k), d.weight)}
+              name={`weight change ${k + 1}`}
               weight={d.weight}
               unit={s.unit}
               onBump={dir => bumpWeight(k, dir)}
@@ -505,7 +511,13 @@ function ExerciseTile({
       <div className={'circles' + (locked ? ' autotimer-locked' : '')} aria-disabled={locked || undefined}>
         {[-1, ...drops.map((_, k) => k)].map(seg => (
           <Fragment key={seg}>
-            {seg >= 0 && <span className="dropdiv" role="separator" aria-label={`Drop ${seg + 1}: ${drops[seg].weight} ${s.unit}`} />}
+            {seg >= 0 && (
+              <span
+                className={'dropdiv ' + weightDir(prevWeight(seg), drops[seg].weight)}
+                role="separator"
+                aria-label={`Weight change ${seg + 1}: ${drops[seg].weight} ${s.unit}`}
+              />
+            )}
             {segReps(seg).map((v, i) => {
               const target = interval ? 1 : entry.targetReps
               const empty = v === null
@@ -524,7 +536,7 @@ function ExerciseTile({
                   label={label}
                   empty={empty}
                   over={over}
-                  drop={seg >= 0}
+                  dir={seg >= 0 ? weightDir(prevWeight(seg), drops[seg].weight) : undefined}
                   bg={bg}
                   onTap={() => tap(seg, i)}
                   onLongPress={() => longPress(seg, i)}
@@ -536,14 +548,14 @@ function ExerciseTile({
         <button
           className="repcircle addset"
           onClick={() => addSet(lastSeg)}
-          aria-label={lastSeg >= 0 ? `Add another set at drop ${lastSeg + 1} weight` : 'Add an extra set'}
+          aria-label={lastSeg >= 0 ? `Add another set at weight change ${lastSeg + 1}` : 'Add an extra set'}
         >
           ＋
         </button>
         {!interval && (
-          <button className="repcircle adddrop" onClick={addDrop} aria-label="Add a drop set at a lighter weight">
-            <span>↓</span>
-            <span className="adddrop-text">drop</span>
+          <button className="repcircle adddrop" onClick={addDrop} aria-label="Continue at a different weight">
+            <span>⇅</span>
+            <span className="adddrop-text">weight</span>
           </button>
         )}
         {canRemoveLast && (
@@ -555,7 +567,7 @@ function ExerciseTile({
           ? session.finished
             ? 'tap a circle = mark or clear a round · ＋ / − = add or remove a round'
             : 'Auto timer: 5 s to get set, then work and rest with beeps, ticking a circle as each round ends (circles are locked while it runs) · tap a circle = mark or clear a round by hand · ＋ / − = add or remove a round'
-          : 'tap = log set · tap again = −1 rep · hold = +1 rep · ↓ = drop set at a lighter weight'}
+          : 'tap = log set · tap again = −1 rep · hold = +1 rep · ⇅ = keep going at a different weight, heavier or lighter'}
       </div>
     </div>
   )
@@ -565,7 +577,7 @@ function RepCircle({
   label,
   empty,
   over,
-  drop = false,
+  dir,
   bg,
   onTap,
   onLongPress,
@@ -573,7 +585,7 @@ function RepCircle({
   label: string
   empty: boolean
   over: boolean
-  drop?: boolean
+  dir?: WeightDir
   bg?: string
   onTap: () => void
   onLongPress: () => void
@@ -611,7 +623,7 @@ function RepCircle({
 
   return (
     <button
-      className={'repcircle' + (empty ? ' empty' : ' filled') + (over ? ' over' : '') + (drop ? ' drop' : '')}
+      className={'repcircle' + (empty ? ' empty' : ' filled') + (over ? ' over' : '') + (dir ? ' drop ' + dir : '')}
       style={empty ? undefined : { background: bg }}
       onPointerDown={down}
       onPointerUp={up}
@@ -624,41 +636,43 @@ function RepCircle({
   )
 }
 
-// One weight in the drop strip: its name, its weight (with − / ＋ for a drop),
-// and, for plate-loaded exercises, the plates.
+// One weight in the strip: its heading, its weight (with − / ＋ for a weight
+// change), and, for plate-loaded exercises, the plates.
 function SegCard({
   title,
+  name,
   weight,
   unit,
-  drop = false,
+  dir,
   onBump,
   onRemove,
   children,
 }: {
   title: string
+  name?: string // spoken name, when the heading is just a delta
   weight: number
   unit: string
-  drop?: boolean
+  dir?: WeightDir
   onBump?: (dir: 1 | -1) => void
   onRemove?: () => void
   children?: ReactNode
 }) {
   return (
-    <div className={'segcard' + (drop ? ' drop' : '')}>
+    <div className={'segcard' + (dir ? ' drop ' + dir : '')}>
       <div className="segcard-head">
         <span>{title}</span>
         {onRemove && (
-          <button className="segcard-x" onClick={onRemove} aria-label={`Remove ${title.toLowerCase()}`}>✕</button>
+          <button className="segcard-x" onClick={onRemove} aria-label={`Remove ${name ?? title.toLowerCase()}`}>✕</button>
         )}
       </div>
       <div className="segcard-weight">
         {onBump && (
-          <button className="segbtn" onClick={() => onBump(-1)} aria-label={`Decrease ${title.toLowerCase()} weight`}>−</button>
+          <button className="segbtn" onClick={() => onBump(-1)} aria-label={`Decrease ${name ?? title.toLowerCase()} weight`}>−</button>
         )}
         {/* the unit is on the main weight row; leaving it off keeps three cards on a phone */}
         <strong aria-label={`${weight} ${unit}`}>{weight}</strong>
         {onBump && (
-          <button className="segbtn" onClick={() => onBump(1)} aria-label={`Increase ${title.toLowerCase()} weight`}>＋</button>
+          <button className="segbtn" onClick={() => onBump(1)} aria-label={`Increase ${name ?? title.toLowerCase()} weight`}>＋</button>
         )}
       </div>
       {children}

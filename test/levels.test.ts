@@ -533,6 +533,18 @@ describe('milestones', () => {
     expect(chest(log(workout(0, 100), workout(4, 100), workout(8, 105), timed), 12).milestoneCount).toBe(0)
   })
 
+  it('counts sets after a weight change up (or to the same weight) as working sets, but not a drop', () => {
+    // Warm-ups at 60, then the weight goes up for the working sets.
+    const up = (day: number, top: number) => session(T0 + day * D, [entry('bench', 60, [5, 5], { drops: [{ weight: top, reps: [5, 5] }] })])
+    expect(chest(log(up(0, 100), up(4, 100), up(8, 105), up(12, 105)), 12).milestoneCount).toBe(1)
+    // Same weight split across the strip: still ordinary sets.
+    const split = (day: number, w: number) => session(T0 + day * D, [entry('bench', w, [5], { drops: [{ weight: w, reps: [5] }] })])
+    expect(chest(log(split(0, 100), split(4, 100), split(8, 105), split(12, 105)), 12).milestoneCount).toBe(1)
+    // A heavy single (too few reps to compare), then lighter drop sets: drops stay out.
+    const drop = (day: number, w: number) => session(T0 + day * D, [entry('bench', 140, [1], { drops: [{ weight: w, reps: [5, 5] }] })])
+    expect(chest(log(drop(0, 100), drop(4, 100), drop(8, 105), drop(12, 105)), 12).milestoneCount).toBe(0)
+  })
+
   it('leaves warm-ups out of the comparison', () => {
     const w = (day: number, warm: number) => session(T0 + day * D, [entry('bench', warm, [5, 5]), entry('bench', 100, [5, 5])])
     expect(chest(log(w(0, 60), w(4, 60), w(8, 70), w(12, 70)), 12).milestoneCount).toBe(0)

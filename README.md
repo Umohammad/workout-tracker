@@ -10,11 +10,11 @@ A personal strength-training PWA. Local-first: **all data lives in your browser'
 - Merge duplicate exercises: in an exercise's editor, "Merge into another exercise" moves all of its logged sets and saved-workout slots to the one you keep, then removes it from the library
 - The **Add Exercise** picker is split by muscle group; groups already in the current workout move to the top, the most recently added first
 - Rep circles: tap = log target reps, tap again = −1, long-press = +1, `＋` adds an extra set
-- **Drop sets**: `↓ drop` (next to `＋`) continues the row of circles after a yellow divider, at a lighter weight set in a small card above the circles (with that weight's plates). `＋` adds another set at the newest drop's weight; `↓ drop` again drops further. Drop sets count toward volume at their own weight
+- **Weight changes (drop, added-weight and split sets)**: `⇅ weight` (next to `＋`) continues the row of circles at a different weight, set in a small card above the circles (with that weight's plates). A new change starts at the weight before it (or last time's weight there), so ＋ / − on the card goes heavier or lighter. Each card is headed by the change (↑ +20, ↓ −30, = same), and the divider before its circles is green for heavier, yellow for a drop, grey for the same weight. `＋` at the end adds another set at the newest weight. They count toward volume at their own weight
 - Per-side loading: dumbbells count double toward volume by default, and cable/machine exercises get a **Per side / Total** switch — 10 reps of a 30 lb dumbbell in each hand is 600 lb moved, not 300
 - Landmine exercises, with a **Single arm / Dual arm** toggle; single-arm work counts double toward volume the same way
 - Plate calculator based on the plates you actually own: split across both sleeves for barbell and EZ bar, all on one side for landmine (the sleeve) and plate-loaded cables (the loading pin)
-- Rest timer with beep/vibration/notification on **every** expiry, survives reloads
+- Rest timer with beep/vibration/notification on **every** expiry, survives reloads, and stops when you leave the workout (Finish, Save & continue later, Discard, back, or another tab)
 - Progress → **Volume**: total weight moved / sets / reps per week or month, stacked by muscle group, with trend vs the previous period
 - Progress → **By exercise**: top weight, estimated 1RM (Epley), volume, PR markers
 - History: month-grouped past sessions, editable in place
@@ -89,8 +89,9 @@ The app imports a single JSON file via **Settings → ⬆ Import backup**. Impor
         }
         // optional "setTimes": [1784999100000, null, ...]: epoch ms each set was logged, one
         // slot per slot in "reps" (null = no time). Drops may carry their own "setTimes".
-        // optional drop sets, done after the main sets at lighter weights:
-        // "drops": [ { "weight": 135, "reps": [8, 6] }, { "weight": 95, "reps": [7] } ]
+        // optional weight changes after the main sets, heavier or lighter (named
+        // "drops" for history; one lighter than the row before it is a drop set):
+        // "drops": [ { "weight": 155, "reps": [5, 5] }, { "weight": 95, "reps": [7] } ]
         // interval entries instead use:
         // { "exerciseId": "...", "goalKind": "interval", "weight": 0,
         //   "targetSets": 3, "targetReps": 1, "reps": [1, 1, 1],
@@ -114,7 +115,7 @@ The app imports a single JSON file via **Settings → ⬆ Import backup**. Impor
 4. Progress charts read `weight` and `reps` per session, ordered by `startedAt` — so give historical sessions accurate dates and monotonically ordered `startedAt` values (midnight of the date is fine: `new Date("2026-07-20").getTime()`).
 5. Weights are in whatever `settings.unit` says; the app does not convert.
 6. A set that "hit the goal" is `reps[i] === targetReps`; partial sets are smaller numbers; skipped sets are `null`.
-7. Drop sets go in the entry's optional `drops` array, one object per weight dropped to, each with its own `reps` list. They count toward sets, reps and volume at their own weight; top weight and estimated 1RM use the main `weight`/`reps` only.
+7. Weight changes go in the entry's optional `drops` array, one object per weight changed to (heavier or lighter), each with its own `reps` list. A row lighter than the one before it is a drop set; a heavier or equal one is ordinary sets. They count toward sets, reps and volume at their own weight; top weight and estimated 1RM use the main `weight`/`reps` only.
 8. For single-arm work, `weight` is the load on **one** side and `reps` are the reps **per** side — set `perSide: true` and the app doubles the tonnage for you. Don't pre-double either number yourself.
 
 Sanity-check a generated file by importing it and looking at the Progress and History tabs.
@@ -217,7 +218,7 @@ Sync is one-way (phone → server), and the last device to upload wins. Use it f
 
 Nothing here is stored: levels are worked out from the log each time, by the same code on the phone and on the server (`api/_lib/levels.ts`, where every number below is a named constant in `LEVEL_RULES`). Change an exercise's muscle group and its whole history moves with it.
 
-**Level** counts hard sets, not pounds. Each set is compared with the best you have shown on that exercise in the last 120 days (estimated max, Epley): at 85 % of it or more the set is worth one effective set, below 50 % nothing, and in between it ramps up steeply, so 100 × 10 when your best is 150 × 10 earns about a third of a set. Drop sets earn at least half a set; a timed round earns by its length. Returns diminish twice over: in one workout the first 8 effective sets for a muscle count fully, the next 4 at half and the rest at a fifth, and over any 7 days the first 12 count fully, the next 4 at half and the rest at a fifth; a set counts at the lower of the two. One effective set is 10 XP; level 2 costs 200 XP and each level after that costs 40 more than the last. Glute work counts as Legs. A Full Body exercise gives three quarters of a set to Legs, half to Back and a quarter to Core.
+**Level** counts hard sets, not pounds. Each set is compared with the best you have shown on that exercise in the last 120 days (estimated max, Epley): at 85 % of it or more the set is worth one effective set, below 50 % nothing, and in between it ramps up steeply, so 100 × 10 when your best is 150 × 10 earns about a third of a set. Drop sets (a weight change to a lighter weight) earn at least half a set, and sets after a change to a heavier or the same weight count as ordinary sets, milestones included; a timed round earns by its length. Returns diminish twice over: in one workout the first 8 effective sets for a muscle count fully, the next 4 at half and the rest at a fifth, and over any 7 days the first 12 count fully, the next 4 at half and the rest at a fifth; a set counts at the lower of the two. One effective set is 10 XP; level 2 costs 200 XP and each level after that costs 40 more than the last. Glute work counts as Legs. A Full Body exercise gives three quarters of a set to Legs, half to Back and a quarter to Core.
 
 **Weekly target.** Each muscle has a target of hard sets a week (Chest and Back 6, Shoulders 5, Biceps and Triceps 4, Legs 8, Core 3). The Train tab and the coach show how far the last 7 days are from it.
 

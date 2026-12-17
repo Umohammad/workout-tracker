@@ -239,8 +239,9 @@ export interface EntryStats {
 // as logged, because "3 × 10 each arm" is three sets of ten in every program
 // ever written, not six sets of twenty.
 //
-// Drop sets count like any other set at their own (lighter) weight: each drop
-// circle with reps is a set, and its tonnage is the drop weight × its reps.
+// Weight changes (the `drops` rows, lighter or heavier) count like any other
+// set at their own weight: each circle with reps is a set, and its tonnage is
+// that row's weight × its reps.
 export function entryStats(e: SessionEntry, sides: 1 | 2): EntryStats {
   let sets = 0
   let reps = 0
@@ -258,7 +259,7 @@ export function entryStats(e: SessionEntry, sides: 1 | 2): EntryStats {
   return { sets, reps, tonnage }
 }
 
-// The main sets followed by every drop, each at its own weight.
+// The main sets followed by every weight change, each at its own weight.
 export function segmentsOf(e: Pick<SessionEntry, 'weight' | 'reps' | 'drops'>): DropSet[] {
   return [{ weight: e.weight, reps: e.reps }, ...(e.drops ?? [])]
 }
@@ -274,16 +275,25 @@ export function setsSummary(e: Pick<SessionEntry, 'weight' | 'reps' | 'drops'>, 
     .join(' ▸ ')
 }
 
-// The weight a new drop starts at. Last time's drop at the same position wins
-// (you probably strip to the same plates again); otherwise about a quarter off
-// the weight it drops from, snapped to the step grid and never below the bar.
-export function defaultDropWeight(from: number, step: number, min: number, lastTime?: number): number {
-  if (lastTime !== undefined && lastTime < from) return lastTime
-  if (from <= min) return min
-  const raw = min + Math.round((from * 0.75 - min) / step) * step
-  let w = Math.round(raw * 100) / 100
-  if (w >= from) w = from - step
-  return Math.max(min, Math.round(w * 100) / 100)
+// The weight a new weight change starts at: last time's weight at the same
+// position if there was one (up or down: you probably load the same again),
+// otherwise the weight it follows, ready to be nudged either way.
+export function defaultChangeWeight(from: number, lastTime?: number): number {
+  return lastTime !== undefined && Number.isFinite(lastTime) && lastTime >= 0 ? lastTime : from
+}
+
+// Which way a weight change went, compared with the row right before it. A
+// lighter row is a drop set; a heavier or equal one is just more sets (an
+// added-weight or split set). The levels make the same call (levels.ts).
+export type WeightDir = 'up' | 'down' | 'same'
+export function weightDir(prev: number, w: number): WeightDir {
+  return w > prev ? 'up' : w < prev ? 'down' : 'same'
+}
+
+// "↑ +20", "↓ −45", "= same": a weight change as its card heads it.
+export function weightChangeLabel(prev: number, w: number): string {
+  const d = Math.round((w - prev) * 100) / 100
+  return d > 0 ? `↑ +${d}` : d < 0 ? `↓ −${-d}` : '= same'
 }
 
 // The exercise picker, split by muscle group. Groups already in this workout

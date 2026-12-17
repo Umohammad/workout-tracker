@@ -82,7 +82,7 @@ export function exerciseHistoryMarkdown(data: AppData, query: string): string {
   return h.matches
     .map(m => {
       const lines = m.entries.map(
-        e => `- ${e.date} (${e.workout}): ${e.weight} ${h.unit}${m.perSide ? '/side' : ''} × ${e.reps.map(r => (r === null ? '–' : r)).join(', ')}${('drops' in e ? e.drops ?? [] : []).map(d => ` ▸ drop ${d.weight} ${h.unit}: ${d.reps.map(r => (r === null ? '–' : r)).join(', ')}`).join('')} (target ${e.target})`
+        e => `- ${e.date} (${e.workout}): ${e.weight} ${h.unit}${m.perSide ? '/side' : ''} × ${e.reps.map(r => (r === null ? '–' : r)).join(', ')}${('drops' in e ? e.drops ?? [] : []).map(d => ` ▸ ${d.weight} ${h.unit}: ${d.reps.map(r => (r === null ? '–' : r)).join(', ')}`).join('')} (target ${e.target})`
       )
       return [
         `## ${m.exercise} (${m.type}, ${m.muscleGroup}${m.perSide ? ', weight is per side' : ''})`,

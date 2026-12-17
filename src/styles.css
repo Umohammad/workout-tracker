@@ -558,8 +558,21 @@ textarea {
   border-radius: 10px;
   padding: 7px 6px;
 }
+/* a weight change, coloured by which way it went: lighter (a drop set) yellow,
+   heavier green, the same weight grey */
 .segcard.drop {
-  box-shadow: inset 3px 0 0 #fbbf24;
+  --dir: #fbbf24;
+  box-shadow: inset 3px 0 0 var(--dir);
+}
+.segcard.up,
+.dropdiv.up,
+.repcircle.drop.up {
+  --dir: var(--accent);
+}
+.segcard.same,
+.dropdiv.same,
+.repcircle.drop.same {
+  --dir: #94a3b8;
 }
 .segcard-head {
   display: flex;
@@ -573,7 +586,8 @@ textarea {
   color: var(--dim);
 }
 .segcard.drop .segcard-head {
-  color: #fbbf24;
+  color: var(--dir);
+  text-transform: none;
 }
 .segcard-x {
   background: none;
@@ -673,8 +687,8 @@ textarea {
   gap: 0;
   font-size: 18px;
   line-height: 1;
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.55);
+  color: #cbd5e1;
+  border-color: #64748b;
 }
 .adddrop-text {
   font-size: 10.5px;
@@ -685,14 +699,19 @@ textarea {
 
 /* drop sets: the circles stay one row; a yellow bar marks each drop */
 .dropdiv {
+  --dir: #fbbf24;
   width: 4px;
   height: 46px;
   border-radius: 2px;
-  background: #fbbf24;
+  background: var(--dir);
   flex-shrink: 0;
+}
+.repcircle.drop {
+  --dir: #fbbf24;
 }
 .repcircle.drop.empty {
   border-color: rgba(251, 191, 36, 0.5);
+  border-color: color-mix(in srgb, var(--dir) 55%, transparent);
 }
 
 .circleshint {

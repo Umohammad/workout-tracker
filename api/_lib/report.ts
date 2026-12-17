@@ -315,7 +315,7 @@ function about(unit: string, opts: ReportOptions) {
       `All weights are in ${unit}. The app never converts units.`,
       'Only finished workouts are counted. A workout still being logged is listed separately as in progress.',
       'Reps are one number per set: reps completed. A skipped set is null in JSON and – in text. A set hit its goal when its reps equal the target reps.',
-      'Drop sets: `drops` (JSON) or ▸ drop … (text) lists sets done right after the main sets at a lighter weight, each drop with its own weight and reps. Drop sets count toward sets, reps and volume at their own weight; best weight and estimated 1RM use the main sets only.',
+      'Weight changes: `drops` (JSON) or ▸ <weight>: … (text) lists sets done after the main sets at a different weight, heavier or lighter, each change with its own weight and reps (the field is named drops for history; a change to a heavier weight is added weight, not a drop set). They count toward sets, reps and volume at their own weight; best weight and estimated 1RM use the main sets only.',
       'Volume = weight × reps, summed. For exercises where the weight is ONE side (dumbbells, single-arm work), volume counts the load twice. Bodyweight work (weight 0) adds sets and reps but no volume.',
       'Estimated 1RM uses the Epley formula on the best set (reps capped at 12). For one-side exercises it is the one-side estimate.',
       'Dates are the local calendar date of the workout. Weeks start on Monday, and the latest week is still in progress.',

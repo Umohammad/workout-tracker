@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppData } from './types'
 import { loadData, saveData, StoreCtx } from './store'
-import { NavCtx, View } from './nav'
+import { NavCtx, View, leavesWorkout } from './nav'
 import { HistoryNav } from './history'
 import { TimerBar, TimerCtx, useTimerState } from './timer'
 import UpdatePrompt from './update'
@@ -52,6 +52,13 @@ export default function App() {
   // to the front (also a no-op until sync is on).
   useEffect(() => installCoachTriggers(() => dataRef.current, update), [])
   const timerApi = useTimerState()
+  // Leaving a workout stops the rest timer. (The interval auto timer lives on
+  // its exercise tile and already stops when the tile goes away.)
+  const prevView = useRef(view)
+  useEffect(() => {
+    if (leavesWorkout(prevView.current, view) && timerApi.timer) timerApi.stop()
+    prevView.current = view
+  }, [view])
 
   let content
   switch (view.name) {
