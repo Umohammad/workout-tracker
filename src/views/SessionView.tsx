@@ -1,6 +1,6 @@
 import { Fragment, ReactNode, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
-import { useNav } from '../nav'
+import { useNav, type View } from '../nav'
 import { TimerPresets, useTimer } from '../timer'
 import { LoadStyle, calcPlates, loadStyleFor, nextWeight, plateColor, plateHeight, weightStepFor } from '../plates'
 import {
@@ -75,6 +75,15 @@ function useWakeLock(): boolean {
 export default function SessionView({ sessionId }: { sessionId: string }) {
   const { data, update } = useStore()
   const { go } = useNav()
+  // Only a clear decision to stop training stops the rest timer: Finish, Save &
+  // continue later, Discard, Delete, Done editing, or this screen's ‹ button. A
+  // bottom tab or the phone's back swipe is a peek (or an accident) and leaves
+  // it running.
+  const { stop: stopRest } = useTimer()
+  const exitTo = (v: View) => {
+    stopRest()
+    go(v)
+  }
   const wakeLockHeld = useWakeLock()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -111,32 +120,32 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
     if (!anyLogged) {
       if (window.confirm('Nothing logged — discard this workout?')) {
         update(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== sessionId) }))
-        go({ name: 'home' })
+        exitTo({ name: 'home' })
       }
       return
     }
     update(d => ({ ...d, sessions: d.sessions.map(s => (s.id === sessionId ? finishSession(d, s) : s)) }))
-    go({ name: 'home' })
+    exitTo({ name: 'home' })
   }
 
   const discard = () => {
     if (window.confirm(`Discard this ${title} session? Everything logged today will be lost.`)) {
       update(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== sessionId) }))
-      go({ name: 'home' })
+      exitTo({ name: 'home' })
     }
   }
 
   const deleteFromHistory = () => {
     if (window.confirm(`Delete this ${title} session from ${formatDate(session.date)}? This can't be undone.`)) {
       update(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== sessionId) }))
-      go({ name: 'history' })
+      exitTo({ name: 'history' })
     }
   }
 
   return (
     <div className="page">
       <header className="pagehead">
-        <button className="backbtn" onClick={() => go(backTo)}>‹</button>
+        <button className="backbtn" onClick={() => exitTo(backTo)}>‹</button>
         <div>
           <h1>{title}</h1>
           <div className="sub">{formatDate(session.date)}{editingPast ? ' · finished' : ''}</div>
@@ -237,13 +246,13 @@ export default function SessionView({ sessionId }: { sessionId: string }) {
 
       {editingPast ? (
         <>
-          <button className="bigbtn finish" onClick={() => go({ name: 'history' })}>✓ Done editing</button>
+          <button className="bigbtn finish" onClick={() => exitTo({ name: 'history' })}>✓ Done editing</button>
           <button className="linkbtn danger" onClick={deleteFromHistory}>Delete this workout from history</button>
         </>
       ) : (
         <>
           <button className="bigbtn finish" onClick={finish}>✓ Finish Workout</button>
-          <button className="bigbtn" onClick={() => go({ name: 'home' })}>💾 Save & continue later</button>
+          <button className="bigbtn" onClick={() => exitTo({ name: 'home' })}>💾 Save & continue later</button>
           <button className="linkbtn danger" onClick={discard}>Discard this workout</button>
         </>
       )}

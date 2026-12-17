@@ -14,7 +14,7 @@ A personal strength-training PWA. Local-first: **all data lives in your browser'
 - Per-side loading: dumbbells count double toward volume by default, and cable/machine exercises get a **Per side / Total** switch — 10 reps of a 30 lb dumbbell in each hand is 600 lb moved, not 300
 - Landmine exercises, with a **Single arm / Dual arm** toggle; single-arm work counts double toward volume the same way
 - Plate calculator based on the plates you actually own: split across both sleeves for barbell and EZ bar, all on one side for landmine (the sleeve) and plate-loaded cables (the loading pin)
-- Rest timer with beep/vibration/notification on **every** expiry, survives reloads, and stops when you leave the workout (Finish, Save & continue later, Discard, back, or another tab)
+- Rest timer with beep/vibration/notification on **every** expiry, survives reloads, and stops when you choose to stop training (Finish, Save & continue later, Discard, or the workout's ‹ button). Peeking at another tab, or the phone's back swipe, leaves it running
 - Progress → **Volume**: total weight moved / sets / reps per week or month, stacked by muscle group, with trend vs the previous period
 - Progress → **By exercise**: top weight, estimated 1RM (Epley), volume, PR markers
 - History: month-grouped past sessions, editable in place

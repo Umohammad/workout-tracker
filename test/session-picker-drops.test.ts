@@ -3,7 +3,6 @@ import { buildReport, entryStats as apiEntryStats } from '../api/_lib/report.js'
 import { renderMarkdown } from '../api/_lib/markdown.js'
 import { isAppData } from '../api/_lib/validate.js'
 import { defaultChangeWeight, entryStats, pickerGroups, setsSummary, weightChangeLabel, weightDir } from '../src/sessions'
-import { inWorkout, leavesWorkout, type View } from '../src/nav'
 import { AppData, Exercise, MuscleGroup, Session, SessionEntry } from '../src/types'
 import { defaultSettings } from '../src/seed'
 
@@ -160,21 +159,3 @@ describe('drop sets', () => {
   })
 })
 
-describe('leaving a workout', () => {
-  const session: View = { name: 'session', sessionId: 's1' }
-  const newEx: View = { name: 'editExercise', exerciseId: null, back: session, addToSessionId: 's1' }
-  it('counts the workout and an exercise created from its picker as inside it', () => {
-    expect(inWorkout(session)).toBe(true)
-    expect(inWorkout(newEx)).toBe(true)
-    expect(inWorkout({ name: 'editExercise', exerciseId: 'x', back: { name: 'exercises' } })).toBe(false)
-  })
-  it('stops on every way out, and not when creating an exercise for the workout', () => {
-    for (const to of [{ name: 'home' }, { name: 'history' }, { name: 'progress' }, { name: 'settings' }, { name: 'exercises' }] as View[]) {
-      expect(leavesWorkout(session, to)).toBe(true)
-      expect(leavesWorkout(newEx, to)).toBe(true)
-    }
-    expect(leavesWorkout(session, newEx)).toBe(false)
-    expect(leavesWorkout(newEx, session)).toBe(false)
-    expect(leavesWorkout({ name: 'home' }, session)).toBe(false)
-  })
-})
